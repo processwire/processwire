@@ -145,8 +145,16 @@ class DatabaseQuerySelectFulltext extends Wire {
 	 */
 	protected $likeAlternateOperators = array(
 		'*=' => '%=',
-		'~=' => '~%=', 
+		'*+=' => '%=',
+		'**=' => '~|%=',
+		'**+=' => '~|%=',
+		'~=' => '~%=',
+		'~+=' => '~%=',
+		'~*=' => '~%=',
+		'~~=' => '~%=',
 		'~|=' => '~|%=',
+		'~|*=' => '~|%=',
+		'~|+=' => '~|%=',
 	);
 
 	/**
@@ -178,16 +186,6 @@ class DatabaseQuerySelectFulltext extends Wire {
 		if(!$this->wire()->database->dialect()->supportsFulltext()) {
 			// no MATCH/AGAINST available (i.e. SQLite), so all fulltext operators use LIKE equivalents
 			$this->forceLike = true;
-			$this->likeAlternateOperators = array_merge($this->likeAlternateOperators, array(
-				'*+=' => '%=',
-				'**=' => '~|%=',
-				'**+=' => '~|%=',
-				'~+=' => '~%=',
-				'~*=' => '~%=',
-				'~~=' => '~%=',
-				'~|*=' => '~|%=',
-				'~|+=' => '~|%=',
-			));
 		}
 	}
 
