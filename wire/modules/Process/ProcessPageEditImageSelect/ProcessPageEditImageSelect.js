@@ -15,17 +15,21 @@ function closePWImageDialog() {
 	parent.jQuery('iframe.ui-dialog-content').dialog('close'); 
 }
 
-function setupProcessSaveReloaded(fileID, isNew) {
+function setupProcessSaveReloaded(fileID, isNew, $inputfield) {
+	// find item within the Inputfield since items in different fields (e.g. repeater items) 
+	// can have the same id when they hold files with the same name
+	var $item = $inputfield.find('[id="' + fileID + '"]');
+	if(!$item.length) $item = parent.jQuery('#' + fileID);
 	if(isNew) {
-		var offsetTop = parent.jQuery('#' + fileID).offset().top - 20;
+		var offsetTop = $item.offset().top - 20;
 		parent.jQuery('html, body').animate({ scrollTop: offsetTop }, 1000, 'swing');
-		parent.jQuery('#' + fileID).hide();
-		setTimeout(function() { parent.jQuery('#' + fileID).slideDown(); }, 900);
+		$item.hide();
+		setTimeout(function() { $item.slideDown(); }, 900);
 	} else {
-		parent.jQuery('#' + fileID).find('img').hide();
+		$item.find('img').hide();
 		setTimeout(function() {
-			parent.jQuery('#' + fileID).find('img').fadeIn('normal', function() {
-				parent.jQuery('#' + fileID).find('.gridImage__edit').trigger('click');
+			$item.find('img').fadeIn('normal', function() {
+				$item.find('.gridImage__edit').trigger('click');
 			});
 			//if($item2.length) $item2.fadeIn();
 		}, 500);
@@ -45,7 +49,7 @@ function setupProcessSave(fieldName, fileID, isNew) {
 		finished = true;
 		if(fileID.length > 0) {
 			setTimeout(function () {
-				setupProcessSaveReloaded(fileID, isNew);
+				setupProcessSaveReloaded(fileID, isNew, $inputfield);
 			}, 250);
 		}
 	});

@@ -198,7 +198,25 @@ function InputfieldImage($) {
 	 *
 	 */
 	function findEditMarkup($edit) {
-		return $("#" + $edit.find(".InputfieldImageEdit__edit").attr("data-current"));
+		return findGridImage($edit, $edit.find(".InputfieldImageEdit__edit").attr("data-current"));
+	}
+
+	/**
+	 * Return the .gridImage item having the given id, within the same .gridImages list as $edit
+	 *
+	 * Lookups are limited to the list because items in different fields (such as a page field
+	 * and a repeater item field) can share the same id when they hold files with the same name.
+	 *
+	 * @param $edit Element within the .gridImages list, such as an .InputfieldImageEdit
+	 * @param id Item id, i.e. "file_[hash]"
+	 * @returns {jQuery}
+	 *
+	 */
+	function findGridImage($edit, id) {
+		if(typeof id == "undefined" || !id) return $();
+		return $edit.closest(".gridImages").children(".gridImage").filter(function() {
+			return this.id === id;
+		});
 	}
 
 	/**
@@ -396,7 +414,7 @@ function InputfieldImage($) {
 			$thumb = $img;
 		} else {
 			// thumbnail click for editor mode
-			$el = $('#' + $edit.attr('data-for'));
+			$el = findGridImage($edit, $edit.attr('data-for'));
 			$img = $edit.find('.InputfieldImageEdit__image');
 			$thumb = $el.find('.gridImage__overflow').find('img');
 		}
@@ -749,11 +767,11 @@ function InputfieldImage($) {
 	function tearDownEdit($edit) {
 		stopFocus($edit);
 		$edit.off('click', '.InputfieldImageButtonFocus');
-		$inputArea = $edit.find(".InputfieldImageEdit__edit");
+		var $inputArea = $edit.find(".InputfieldImageEdit__edit");
 		if($inputArea.children().not(".InputfieldFileSort").length) {
 			var $items = $inputArea.children();
 			//console.log('tearDown moving items back to #' + $inputArea.attr('data-current'));
-			$("#" + $inputArea.attr("data-current")).find(".ImageData").append($items);
+			findGridImage($edit, $inputArea.attr("data-current")).find(".ImageData").append($items);
 		}
 	}
 
@@ -775,11 +793,13 @@ function InputfieldImage($) {
 			$edit = $(".InputfieldImageEdit--active");
 		}
 		
-		if($edit.length) {
-			tearDownEdit($edit);
-			$edit.removeClass("InputfieldImageEdit--active").removeAttr('id');
-			$('#' + $edit.attr('data-for')).removeClass('gridImageEditing');
-		}
+		$edit.each(function() {
+			// tear down each panel individually since each moves its inputs back to its own item
+			var $e = $(this);
+			tearDownEdit($e);
+			$e.removeClass("InputfieldImageEdit--active").removeAttr('id');
+			findGridImage($e, $e.attr('data-for')).removeClass('gridImageEditing');
+		});
 		
 		$(".InputfieldImageEdit__replace").removeClass("InputfieldImageEdit__replace"); 
 	}
@@ -2286,7 +2306,7 @@ function InputfieldImage($) {
 				var $parent = $this.closest(".InputfieldImageEdit__imagewrapper");
 				$parent.addClass('InputfieldImageEdit__replace');
 				uploadReplace.file = new String(src).substring(src.lastIndexOf('/') + 1);
-				uploadReplace.item = $('#' + $edit.attr('data-for')); 
+				uploadReplace.item = findGridImage($edit, $edit.attr('data-for')); 
 				uploadReplace.edit = $edit;
 			}).on("dragleave", sel, function() {
 				var $this = $(this);
