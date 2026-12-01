@@ -447,17 +447,20 @@ class InputfieldForm extends InputfieldWrapper {
 				foreach($selectors as $selector) {
 		
 					$fields = is_array($selector->field) ? $selector->field : array($selector->field);
+					$numFieldsPresent = 0;
+					$numFieldsMatched = 0;
 		
 					foreach($fields as $name) {
 						
 						$matches = $this->selectorMatchesInputfield($selector, $name, 'requiredIf'); 
-						if($matches === null) continue;
-						if($matches === false) {
-							$required = false;
-							break;
-						}
+						if($matches === null) continue; // field not present in form
+						$numFieldsPresent++;
+						if($matches) $numFieldsMatched++;
 		
 					} // foreach($fields)
+		
+					// OR fields (field1|field2=value) match if any one of them matches, same as showIf
+					if($numFieldsPresent && !$numFieldsMatched) $required = false;
 		
 					if(!$required) break;
 		

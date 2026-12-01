@@ -22,6 +22,7 @@ class WireTest_InputfieldForm extends WireTest {
 		$this->testGetFormName();
 		$this->testIsSubmitted();
 		$this->testProcessInputAndErrors();
+		$this->testRequiredIfOrFields();
 		$this->testProcess();
 		$this->testRenderOrProcessReadyHook();
 	}
@@ -167,6 +168,31 @@ class WireTest_InputfieldForm extends WireTest {
 		$data = array('controller' => 'show', 'dependent' => '');
 		$form->processInput(new WireInputData($data));
 		$this->check('shown requiredIf field records error', true, count($form->getErrors(null)) > 0);
+	}
+
+	/**
+	 * requiredIf with OR fields (field1|field2=value) matches when any one of the fields matches
+	 * (processwire/processwire-issues#1942)
+	 *
+	 */
+	protected function testRequiredIfOrFields() {
+		$tests = [
+			'first OR field matches' => [['a' => '1'], true],
+			'second OR field matches' => [['b' => '1'], true],
+			'both OR fields match' => [['a' => '1', 'b' => '1'], true],
+			'neither OR field matches' => [[], false],
+			'OR fields match but AND condition does not' => [['b' => '1', 'c' => '1'], false],
+		];
+		foreach($tests as $label => $test) {
+			list($data, $expectRequired) = $test;
+			$form = $this->newForm();
+			$form->protectCSRF = false;
+			foreach(['a', 'b', 'c'] as $name) $this->addText($form, $name);
+			$dependent = $this->addText($form, 'dependent', true);
+			$dependent->requiredIf = 'a|b=1, c!=1';
+			$form->processInput(new WireInputData(array_merge($data, ['dependent' => ''])));
+			$this->check("requiredIf a|b=1, c!=1: $label", $expectRequired, count($form->getErrors()) > 0);
+		}
 	}
 
 	protected function testProcess() {
