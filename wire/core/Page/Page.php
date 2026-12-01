@@ -366,6 +366,15 @@ class Page extends WireData implements \Countable, WireMatchable {
 	private $templatePrevious; 
 
 	/**
+	 * Parent ID, name and template ID as of the last save of this Page instance, or null if not saved
+	 *
+	 * @var array|null
+	 * @see Page::lastSaved()
+	 *
+	 */
+	private $lastSaved = null;
+
+	/**
 	 * Parent Page - Instance of Page
 	 * 
 	 * @var Page|null
@@ -760,6 +769,12 @@ class Page extends WireData implements \Countable, WireMatchable {
 				break;
 			case 'parentPrevious':
 				if(is_null($value) || $value instanceof Page) $this->parentPrevious = $value; 
+				break;
+			case 'namePrevious':
+				if(is_null($value) || is_string($value)) $this->namePrevious = $value;
+				break;
+			case 'templatePrevious':
+				if(is_null($value) || $value instanceof Template) $this->templatePrevious = $value;
 				break;
 			case 'template': 
 			case 'templates_id':
@@ -1613,7 +1628,10 @@ class Page extends WireData implements \Countable, WireMatchable {
 			if($this->settings['status'] & Page::statusSystem) {
 				throw new WireException("Template changes are disallowed on page $this->id because it has system status");
 			}
-			if(is_null($this->templatePrevious)) $this->templatePrevious = $this->template; 
+			if(is_null($this->templatePrevious) || (int) $this->template->id === $this->lastSaved('templates_id')) {
+				// first template change, or first template change since last save
+				$this->templatePrevious = $this->template;
+			}
 			$this->trackChange('template', $this->template, $tpl); 
 		}
 		if($tpl->sortfield) $this->settings['sortfield'] = $tpl->sortfield; 
@@ -1656,7 +1674,10 @@ class Page extends WireData implements \Countable, WireMatchable {
 				if($this->settings['status'] & Page::statusSystem) {
 					throw new WireException("Parent changes are disallowed on page $this->id because it has system status");
 				}
-				if(is_null($this->parentPrevious)) $this->parentPrevious = $this->_parent;
+				if(is_null($this->parentPrevious) || (int) $this->_parent->id === $this->lastSaved('parent_id')) {
+					// first parent change, or first parent change since last save
+					$this->parentPrevious = $this->_parent;
+				}
 			}
 		}
 		$this->_parent = $parent; 
@@ -4278,7 +4299,8 @@ class Page extends WireData implements \Countable, WireMatchable {
 	 */
 	public function trackChange($what, $old = null, $new = null) {
 		if($this->isLoaded && $old !== $new) {
-			if($what === 'name' && strlen("$old") && !strlen("$this->namePrevious")) {
+			if($what === 'name' && strlen("$old") && (!strlen("$this->namePrevious") || $old === $this->lastSaved('name'))) {
+				// first name change, or first name change since last save
 				$this->namePrevious = $old;
 			} else if($what === 'status' && $old !== null) {
 				$this->statusPrevious = (int) $old;
@@ -4287,6 +4309,43 @@ class Page extends WireData implements \Countable, WireMatchable {
 			}
 		}
 		return parent::trackChange($what, $old, $new);
+	}
+
+	/**
+	 * Get the parent ID, name and template ID this Page instance had when it was last saved
+	 *
+	 * Returns null if this Page instance has not been saved during the current request.
+	 * After a save, the `parentPrevious`, `namePrevious` and `templatePrevious` properties
+	 * remain available until the next save or the next change to that property, at which
+	 * point they become relative to the values returned by this method.
+	 *
+	 * ~~~~~
+	 * $page->parent = $newParent;
+	 * $page->save();
+	 * echo $page->lastSaved('parent_id'); // outputs $newParent->id
+	 * print_r($page->lastSaved()); // ['parent_id' => 123, 'name' => 'foo', 'templates_id' => 45]
+	 * ~~~~~
+	 *
+	 * #pw-advanced
+	 * #pw-group-previous
+	 *
+	 * @param string|bool|null $key Specify one of 'parent_id', 'name' or 'templates_id' to get just that value,
+	 *   or omit to get the array of all of them. Boolean true records the current values (for internal use by Pages).
+	 * @return array|int|string|null Returns array, value of requested key, or null if not saved
+	 * @since 3.0.277
+	 *
+	 */
+	public function lastSaved($key = null) {
+		if($key === true) {
+			$this->lastSaved = [
+				'parent_id' => (int) ($this->_parent ? $this->_parent->id : $this->_parent_id),
+				'name' => (string) $this->settings['name'],
+				'templates_id' => $this->template ? (int) $this->template->id : 0,
+			];
+			return $this->lastSaved;
+		}
+		if($key === null || $this->lastSaved === null) return $this->lastSaved;
+		return isset($this->lastSaved[$key]) ? $this->lastSaved[$key] : null;
 	}
 
 	/**

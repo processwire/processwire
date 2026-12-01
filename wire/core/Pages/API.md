@@ -310,6 +310,13 @@ Other useful `Pages` hooks include: `moveReady`, `moved`, `sorted`,
 In addition, all `$pages` write methods can also be hooked directly with 
 `addHookBefore()` or `addHookAfter()`.
 
+In the `moved`, `renamed` and `templateChanged` hooks, the page's `parentPrevious`, 
+`namePrevious` and `templatePrevious` properties hold the value from before that save. 
+When the same Page instance is saved more than once in a request, these are relative 
+to the previous save, not to when the page was loaded. `$page->lastSaved()` returns 
+the `parent_id`, `name` and `templates_id` as of the last save (3.0.277+), or 
+`$page->lastSaved('parent_id')` returns just one of them.
+
 
 ```php
 // Example: update field value and status on every newly added page

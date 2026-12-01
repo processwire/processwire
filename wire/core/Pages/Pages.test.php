@@ -51,6 +51,109 @@ class WireTest_Pages extends WireTest {
 		$this->testAutojoinMultiValueField();
 		$this->testSaveInTransaction();
 		$this->testUnsavedChangesSurviveOtherSave();
+		$this->testRepeatedChangesInOneRequest();
+	}
+
+	/**
+	 * Moving, renaming or changing the template of the same Page instance more than once in a request
+	 * updates pages_parents and numChildren, and the hooks see the value from the last save rather
+	 * than the value the page was loaded with (processwire/processwire-issues#2381)
+	 *
+	 */
+	protected function testRepeatedChangesInOneRequest() {
+		$pages = $this->wire()->pages;
+		$database = $this->wire()->database;
+		$template = $this->wire()->templates->get($this->childTemplateName);
+		$altTemplate = $this->getTestTemplate();
+		$parent = $this->getTestPage();
+		$hookLog = [];
+		$hookIDs = [];
+
+		$getParentIDs = function(Page $page) use($database) {
+			$query = $database->prepare('SELECT parents_id FROM pages_parents WHERE pages_id=:id ORDER BY parents_id');
+			$query->bindValue(':id', $page->id, \PDO::PARAM_INT);
+			$query->execute();
+			$ids = array_map('intval', $query->fetchAll(\PDO::FETCH_COLUMN));
+			$query->closeCursor();
+			return $ids;
+		};
+
+		$add = function(Page $parent, $name) use($pages) {
+			$p = $pages->add($this->childTemplateName, $parent, ['name' => $name, 'title' => $name]);
+			$this->createdPageIDs[$p->id] = $p->id;
+			return $p;
+		};
+
+		try {
+			$a = $add($parent, 'pages-test-move-a');
+			$b = $add($parent, 'pages-test-move-b');
+			$c = $add($parent, 'pages-test-move-c');
+			$folder = $add($a, 'pages-test-move-folder');
+			$add($folder, 'pages-test-move-child'); // folder has a child so it has pages_parents rows
+			$folder->of(false);
+
+			$this->check('lastSaved() after add',
+				['parent_id' => $a->id, 'name' => 'pages-test-move-folder', 'templates_id' => $template->id],
+				$folder->lastSaved()
+			);
+
+			$hookIDs[] = $pages->addHookAfter('moved', function(HookEvent $e) use(&$hookLog, $folder) {
+				$p = $e->arguments(0);
+				if($p === $folder) $hookLog[] = 'moved:' . $p->parentPrevious->name . '>' . $p->parent->name;
+			});
+			$hookIDs[] = $pages->addHookAfter('renamed', function(HookEvent $e) use(&$hookLog, $folder) {
+				$p = $e->arguments(0);
+				if($p === $folder) $hookLog[] = "renamed:$p->namePrevious>$p->name";
+			});
+			$hookIDs[] = $pages->addHookAfter('templateChanged', function(HookEvent $e) use(&$hookLog, $folder) {
+				$p = $e->arguments(0);
+				if($p === $folder) $hookLog[] = 'template:' . $p->templatePrevious->name . '>' . $p->template->name;
+			});
+
+			foreach([[$b, $a], [$c, $b], [$a, $c]] as $move) {
+				list($to, $from) = $move;
+				$label = "move $from->name > $to->name";
+				$hookLog = [];
+				$folder->parent = $to;
+				$pages->save($folder);
+				$expectIDs = [$parent->id, $to->id];
+				sort($expectIDs);
+				$this->check("$label: pages_parents", $expectIDs, $getParentIDs($folder));
+				$this->check("$label: has_parent", 1, $pages->count("has_parent=$to, name=pages-test-move-child, include=all"));
+				$this->check("$label: moved hook", ["moved:$from->name>$to->name"], $hookLog);
+				$this->check("$label: numChildren", [$to === $a ? 1 : 0, $to === $b ? 1 : 0, $to === $c ? 1 : 0],
+					[$a->numChildren, $b->numChildren, $c->numChildren]);
+				$this->check("$label: lastSaved('parent_id')", $to->id, $folder->lastSaved('parent_id'));
+			}
+
+			$hookLog = [];
+			$folder->title = 'changed';
+			$pages->save($folder);
+			$this->check('save without move: parentPrevious cleared', null, $folder->parentPrevious);
+			$this->check('save without move: numChildren', [1, 0, 0], [$a->numChildren, $b->numChildren, $c->numChildren]);
+			$this->check('save without move: no hooks', [], $hookLog);
+
+			$names = ['pages-test-move-folder', 'pages-test-move-folder2', 'pages-test-move-folder3', 'pages-test-move-folder'];
+			for($n = 1; $n < count($names); $n++) {
+				$hookLog = [];
+				$folder->name = $names[$n];
+				$pages->save($folder);
+				$this->check("rename {$names[$n-1]} > {$names[$n]}: renamed hook", ["renamed:{$names[$n-1]}>{$names[$n]}"], $hookLog);
+			}
+
+			if($altTemplate && $altTemplate->id != $template->id) {
+				foreach([[$altTemplate, $template], [$template, $altTemplate]] as $change) {
+					list($to, $from) = $change;
+					$hookLog = [];
+					$folder->template = $to;
+					$pages->save($folder);
+					$this->check("template $from->name > $to->name: templateChanged hook", ["template:$from->name>$to->name"], $hookLog);
+				}
+			}
+
+		} finally {
+			foreach($hookIDs as $hookID) $pages->removeHook($hookID);
+		}
 	}
 
 	/**

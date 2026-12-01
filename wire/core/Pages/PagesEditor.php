@@ -12,7 +12,7 @@
  * Please always use `$pages->method()` rather than `$pages->editor->method()` in cases where there is overlap. 
  * #pw-body
  *
- * ProcessWire 3.x, Copyright 2025 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  */ 
@@ -488,6 +488,7 @@ class PagesEditor extends Wire {
 		$user = $this->wire()->user;
 		$languages = $this->wire()->languages;
 		$language = null;
+		$this->savePagePreviousReady($page);
 		$parentPrevious = $page->parentPrevious;
 		$caller = $options['caller'];
 		$callback = $options['callback'];
@@ -1052,9 +1053,37 @@ class PagesEditor extends Wire {
 			$this->savePageStatus($page, Page::statusTrash);
 		}
 
+		// record parent, name and template as saved, after hooks so that a hook saving
+		// the page again does not clear the previous values before other hooks see them
+		$page->lastSaved(true);
+
 		$this->pages->debugLog('save', $page, true);
 
 		return true;
+	}
+
+	/**
+	 * Clear parentPrevious, namePrevious and templatePrevious if unchanged since the last save
+	 *
+	 * These properties keep their value after a save, so without this a later save of the
+	 * same Page instance would see a parent, name or template change that was already saved.
+	 *
+	 * @param Page $page
+	 * @since 3.0.277
+	 *
+	 */
+	protected function savePagePreviousReady(Page $page) {
+		$lastSaved = $page->lastSaved();
+		if($lastSaved === null) return;
+		if($page->parentPrevious && (int) $page->parent_id === $lastSaved['parent_id']) {
+			$page->parentPrevious = null;
+		}
+		if($page->namePrevious !== null && (string) $page->name === $lastSaved['name']) {
+			$page->namePrevious = null;
+		}
+		if($page->templatePrevious && $page->template && (int) $page->template->id === $lastSaved['templates_id']) {
+			$page->templatePrevious = null;
+		}
 	}
 	
 	/**
