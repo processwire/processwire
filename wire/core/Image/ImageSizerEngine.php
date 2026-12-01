@@ -1735,7 +1735,8 @@ abstract class ImageSizerEngine extends WireData implements Module, Configurable
 		$files = $this->wire()->files;
 
 		if($this->webpOnly) {
-			$files->unlink($this->tmpFile);
+			// some engines (like GD) have already removed the temp file in this case
+			if(is_file($this->tmpFile)) $files->unlink($this->tmpFile);
 		} else {
 			// all went well, copy back the temp file,
 			if(!@copy($this->tmpFile, $this->filename)) return false; // fallback or failed 
