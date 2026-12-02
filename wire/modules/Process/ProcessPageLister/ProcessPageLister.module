@@ -10,7 +10,7 @@
  *
  * Provides an alternative listing view for pages using specific templates. 
  *
- * ProcessWire 3.x, Copyright 2022 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  * For support of actions, new edit modules, and custom configurable Listers, 
@@ -1157,28 +1157,9 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 			if(count($templates)) {
 				// user specified 1 or more templates
 				$numEditable = 0;
-				$testPage = $pages->newPage( [ 'template' => reset($templates) ] );
-				$testPage->id = 999; // required (any ID number works)
-				if($this->wire()->permissions->has('page-publish')) {
-					$testPage->addStatus(Page::statusUnpublished);
-				}
 				// determine how many templates are editable
-				if(count($parents)) {
-					foreach($templates as $template) {
-						$testPage->template = $template;
-						foreach($parents as $parent) {
-							$testPage->parent = $parent;
-							if($testPage->editable()) {
-								$numEditable++;
-								break;
-							}
-						}
-					}
-				} else {
-					foreach($templates as $template) {
-						$testPage->template = $template;
-						if($testPage->editable()) $numEditable++;
-					}
+				foreach($templates as $template) {
+					if($this->isEditableUnpublished($template, $parents)) $numEditable++;
 				}
 				// if all specified templates are editable, include=unpublished is allowed
 				if($numEditable == count($templates)) {
@@ -1191,6 +1172,30 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 					$includeSelector->value = 'hidden';
 					$changed = true; 
 				}
+				
+			} else if($includeMode == 'unpublished') {
+				// with no template specified, allow unpublished pages only for templates the user can 
+				// edit, while published pages remain available for all templates (processwire/processwire-issues#1926)
+				$templateIDs = array();
+				foreach($this->wire()->templates as $template) {
+					if($template->flags & Template::flagSystem) continue; // admin, users, roles, repeaters, etc.
+					if($template->noUnpublish) continue; // template does not allow unpublished pages
+					if($this->isEditableUnpublished($template, $parents)) $templateIDs[] = $template->id;
+				}
+				if(count($templateIDs)) {
+					// named OR-group so that it is separate from any OR-groups in the given selector
+					$orGroup = 'lister_unpublished';
+					$orSelectors = $this->wire(new Selectors(
+						"$orGroup=(status!=unpublished), $orGroup=(template=" . implode('|', $templateIDs) . ")"
+					));
+					foreach($orSelectors as $orSelector) $selectors->add($orSelector);
+				} else {
+					if($showIncludeWarnings) {
+						$this->resultNotes[] = $this->_("No templates specified so 'include=hidden' is max allowed include mode");
+					}
+					$includeSelector->value = 'hidden';
+				}
+				$changed = true;
 				
 			} else {
 				// with no template specified
@@ -1229,6 +1234,29 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 	
 		// return unmodified
 		return $selector;
+	}
+
+	/**
+	 * Is a page using given template editable by the current user while unpublished?
+	 * 
+	 * @param Template $template
+	 * @param Page[] $parents Optional parents, at least one of which must allow editing
+	 * @return bool
+	 * 
+	 */
+	protected function isEditableUnpublished(Template $template, array $parents = array()) {
+		$testPage = $this->wire()->pages->newPage(array('template' => $template));
+		$testPage->id = 999; // required (any ID number works)
+		if($this->wire()->permissions->has('page-publish')) {
+			// users without page-publish may edit unpublished pages only
+			$testPage->addStatus(Page::statusUnpublished);
+		}
+		if(!count($parents)) return $testPage->editable();
+		foreach($parents as $parent) {
+			$testPage->parent = $parent;
+			if($testPage->editable()) return true;
+		}
+		return false;
 	}
 
 	/**

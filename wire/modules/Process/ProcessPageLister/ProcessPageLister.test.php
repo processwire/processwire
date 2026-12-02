@@ -8,6 +8,7 @@ class WireTest_ProcessPageLister extends WireTest {
 
 	public function execute() {
 		$this->testSelectorAccess();
+		$this->testUnpublishedWithoutTemplate();
 		require_once(__DIR__ . '/ListerBookmarks.php');
 		$users = $this->wire()->users;
 		$owner = null;
@@ -47,6 +48,88 @@ class WireTest_ProcessPageLister extends WireTest {
 		} finally {
 			if($reader && $reader->id) $users->delete($reader);
 			if($owner && $owner->id) $users->delete($owner);
+		}
+	}
+
+	/**
+	 * Without a template in the selector, a user with page-edit but not page-publish can list
+	 * unpublished pages of templates they can edit, and published pages of all templates
+	 * (processwire/processwire-issues#1926)
+	 *
+	 */
+	protected function testUnpublishedWithoutTemplate() {
+		$wire = $this->wire();
+		$previousUser = $wire->user;
+		$superuser = $wire->users->get($wire->config->superUserPageID);
+		$name = uniqid('wiretest_lister_unpub_');
+		$role = $user = $root = $publishPermission = null;
+		$templates = $pages = $createdPermissions = array();
+		try {
+			$wire->users->setCurrentUser($superuser);
+			$role = $wire->roles->add($name);
+			foreach(array('page-view', 'page-edit', 'page-lister') as $permissionName) {
+				$permission = $wire->permissions->get($permissionName);
+				if(!$permission->id) {
+					$permission = $wire->permissions->add($permissionName);
+					$createdPermissions[] = $permission;
+				}
+				$role->addPermission($permission);
+			}
+			$role->save();
+			$user = $wire->users->add($name);
+			$user->addRole($role);
+			$user->save();
+			foreach(array('editable', 'readonly') as $kind) {
+				$template = $wire->templates->add($name . '_' . $kind);
+				$templates[$kind] = $template;
+				$template->useRoles = true;
+				$template->setRoles(array($wire->config->guestUserRolePageID, $role->id), 'view');
+				$template->setRoles($kind === 'editable' ? array($role->id) : array(), 'edit');
+				$template->save();
+				$template->fieldgroup->add($wire->fields->get('title'));
+				$template->fieldgroup->save();
+			}
+			$root = $wire->pages->new(array('template' => $templates['readonly'], 'parent' => 1, 'name' => $name));
+			foreach(array('editable', 'readonly') as $kind) {
+				foreach(array('published', 'unpublished') as $state) {
+					$page = $wire->pages->new(array('template' => $templates[$kind], 'parent' => $root, 'name' => "$kind-$state"));
+					if($state === 'unpublished') $page->addStatus(Page::statusUnpublished);
+					$page->save();
+					$pages["$kind-$state"] = $page;
+				}
+			}
+			$expected = array($pages['editable-published']->id, $pages['editable-unpublished']->id, $pages['readonly-published']->id);
+			sort($expected);
+			$selector = "parent=$root->id";
+			$lister = $this->wire(new WireTestable_ProcessPageListerAccess());
+			foreach(array(false, true) as $usePublish) {
+				$wire->users->setCurrentUser($superuser);
+				if($usePublish && !$wire->permissions->has('page-publish')) {
+					$publishPermission = $wire->permissions->add('page-publish');
+				}
+				$label = $wire->permissions->has('page-publish') ? 'with page-publish installed' : 'without page-publish installed';
+				$wire->users->setCurrentUser($user);
+				$this->check("no template ($label): unpublished pages of editable templates only", $expected, $lister->idsForTest($selector));
+				$this->check("no template, include=unpublished ($label): same result", $expected, $lister->idsForTest("$selector, include=unpublished"));
+				$this->check("no template, include=hidden ($label): published only", 
+					array($pages['editable-published']->id, $pages['readonly-published']->id), $lister->idsForTest("$selector, include=hidden"));
+				$this->check("no template, user OR-groups ($label): remain separate", 
+					array($pages['editable-unpublished']->id), $lister->idsForTest("$selector, (name=editable-unpublished), (name=readonly-unpublished)"));
+			}
+		} finally {
+			$wire->users->setCurrentUser($superuser);
+			foreach(array_reverse($pages) as $page) if($page && $page->id) $wire->pages->delete($page, true);
+			if($root && $root->id) $wire->pages->delete($root, true);
+			foreach($templates as $template) {
+				$group = $template->fieldgroup;
+				$wire->templates->delete($template);
+				$wire->fieldgroups->delete($group);
+			}
+			if($user && $user->id) $wire->users->delete($user);
+			if($role && $role->id) $wire->roles->delete($role);
+			if($publishPermission && $publishPermission->id) $wire->permissions->delete($publishPermission);
+			foreach($createdPermissions as $permission) $wire->permissions->delete($permission);
+			$wire->users->setCurrentUser($previousUser);
 		}
 	}
 
