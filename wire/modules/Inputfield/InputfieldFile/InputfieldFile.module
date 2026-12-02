@@ -1222,7 +1222,16 @@ class InputfieldFile extends Inputfield implements InputfieldItemList, Inputfiel
 		
 		$changed = false;
 		$inputfields->resetTrackChanges(true);
-		$inputfields->processInput($input);
+
+		// process within a form so that fields with showIf or requiredIf dependencies, which a wrapper
+		// delays for its form to process, are also processed (processwire-issues#1889). The form’s
+		// ___processInput() is called directly so that InputfieldForm::processInput() hooks (meant for the
+		// page editor’s form) are not called for it.
+		/** @var InputfieldForm $form */
+		$form = $this->wire()->modules->get('InputfieldForm');
+		$form->protectCSRF = false;
+		$form->add($inputfields);
+		$form->___processInput($input);
 		
 		foreach($inputfields->getAll() as $f) {
 			/** @var Inputfield $f */

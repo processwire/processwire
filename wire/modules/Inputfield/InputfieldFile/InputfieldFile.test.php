@@ -21,6 +21,104 @@ class WireTest_InputfieldFile extends WireTest {
 		$this->testDescriptionTagsSortAndDelete();
 		$this->testMaxFilesize();
 		$this->testConfigInputfields();
+		$this->testCustomFieldDependencies();
+	}
+
+	/**
+	 * Custom fields for files with showIf or requiredIf dependencies are processed and saved
+	 * (processwire/processwire-issues#1889)
+	 *
+	 */
+	protected function testCustomFieldDependencies() {
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$modules = $this->wire()->modules;
+		$fieldgroups = $this->wire()->fieldgroups;
+		$prefix = WireTests::fieldPrefix . 'ifd_';
+		$fileName = "{$prefix}files";
+		$names = array('t1' => "{$prefix}t1", 't2' => "{$prefix}t2", 't3' => "{$prefix}t3");
+		$page = $this->getTestPage();
+		$cleanup = function() use($fields, $templates, $fieldgroups, $page, $fileName, $names) {
+			$template = $templates->get("field-$fileName");
+			if($template) {
+				$fieldgroup = $template->fieldgroup;
+				$templates->delete($template);
+				if($fieldgroup) $fieldgroups->delete($fieldgroup);
+			}
+			$field = $fields->get($fileName);
+			if($field) {
+				if($page->template->fieldgroup->hasField($field)) {
+					$page->of(false);
+					$value = $page->get($fileName);
+					if($value instanceof Pagefiles && $value->count()) {
+						$value->deleteAll();
+						$page->save($fileName);
+					}
+					$page->template->fieldgroup->remove($field);
+					$page->template->fieldgroup->save();
+				}
+				$fields->delete($field);
+			}
+			foreach($names as $name) {
+				$field = $fields->get($name);
+				if($field) $fields->delete($field);
+			}
+		};
+		$cleanup();
+		try {
+			// t2 is shown if t1 is populated, and t3 is required if t1 is populated
+			foreach($names as $key => $name) {
+				$field = $fields->new('FieldtypeText', $name);
+				if($key === 't2') $field->showIf = "$names[t1]!=''";
+				if($key === 't3') {
+					$field->required = 1;
+					$field->requiredIf = "$names[t1]!=''";
+				}
+				$field->save();
+			}
+			$field = new FileField();
+			$field->name = $fileName;
+			$field->type = $modules->get('FieldtypeFile');
+			$field->extensions = 'pdf';
+			$field->maxFiles = 0;
+			$field->save();
+			$template = $templates->new("field-$fileName");
+			foreach($names as $name) $template->fieldgroup->add($name);
+			$template->fieldgroup->save();
+			$page->template->fieldgroup->add($field);
+			$page->template->fieldgroup->save();
+			$page = $this->wire()->pages->getFresh($page->id);
+			$page->of(false);
+			$page->get($fileName)->add($this->fixtureFile());
+			$page->save($fileName);
+			$process = function(array $values) use($page, $fileName, $names) {
+				$page = $this->wire()->pages->getFresh($page->id);
+				$page->of(false);
+				$f = $page->getInputfield($fileName);
+				$f->noLang = 1;
+				$pagefile = $f->val()->first();
+				$id = $fileName . '_' . $pagefile->hash;
+				$data = array("sort_$id" => 0);
+				foreach($values as $key => $value) $data["$names[$key]_$id"] = $value;
+				$f->processInputFile(new WireInputData($data), $pagefile, 0);
+				$page->trackChange($fileName);
+				$page->save($fileName);
+				$values = array();
+				foreach($names as $key => $name) $values[$key] = (string) $pagefile->getFieldValue($name);
+				$values['errors'] = count($f->getErrors(true));
+				return $values;
+			};
+			$v = $process(array('t1' => 'a', 't2' => 'b', 't3' => 'c'));
+			$this->check('field with showIf that matches is saved', 'a|b|c', "$v[t1]|$v[t2]|$v[t3]");
+			$v = $process(array('t1' => '', 't2' => 'x', 't3' => 'c'));
+			$this->check('field with showIf that does not match is not saved', 'b', $v['t2']);
+			$v = $process(array('t1' => 'a', 't2' => 'b', 't3' => ''));
+			$this->check('field with requiredIf that matches is required', 1, $v['errors']);
+			$v = $process(array('t1' => '', 't2' => 'b', 't3' => ''));
+			$this->check('field with requiredIf that does not match is not required', 0, $v['errors']);
+		} finally {
+			$cleanup();
+		}
 	}
 
 	public function finish() {
