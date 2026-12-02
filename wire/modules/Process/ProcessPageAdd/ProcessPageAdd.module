@@ -8,7 +8,7 @@
  * For more details about how Process modules work, please see: 
  * /wire/core/Process.php 
  * 
- * ProcessWire 3.x, Copyright 2023 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  * @method string executeTemplate()
@@ -89,6 +89,14 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 	protected $settings = array(
 		'noSuggestTemplates' => '', // Disable suggestions: 1|true=disable all, or space-separated template names
 	);
+
+	/**
+	 * Cache of parent page ID => whether the parent is editable when it has an unpublished child (see isEditableParent)
+	 *
+	 * @var array
+	 *
+	 */
+	protected $editableParents = array();
 
 	/**
 	 * @return array
@@ -191,9 +199,11 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 					if($parent->id) {
 						// one parent possible	
 						if(!$this->isAllowedParent($parent, false, $template)) continue; // double check
+						if(!$this->isCreatableTemplate($template, $parent)) continue;
 						$qs = "?parent_id=$parent->id&template_id=$template->id";
 					} else {
 						// multiple parents possible
+						if($template->useRoles && !$user->hasPermission('page-create', $template)) continue;
 						$qs = "?template_id=$template->id";
 					}
 					$icon = $template->getIcon();
@@ -347,11 +357,14 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		
 		$options = array();
 		foreach($parents as $parent) {
-			if(!$parent->addable()) continue; 
+			if(!$this->isAllowedParent($parent, false, $template)) continue;
+			if(!$this->isCreatableTemplate($template, $parent)) continue;
 			$key = $parent->parent->title ? $parent->parent->title . " - " . $parent->parent->path : $parent->parent->path; 
 			if(!isset($options[$key])) $options[$key] = array();
 			$options[$key][$parent->id] = $parent->get('title|name'); 
 		}
+
+		if(!count($options)) throw new WireException("No usable parents match this template");
 
 		ksort($options); 
 		foreach($options as $optgroupLabel => $optgroup) {
@@ -616,18 +629,6 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$usersPageIDs = $config->usersPageIDs;
 		$userTemplateIDs = $config->userTemplateIDs; 
 
-		if($parent->hasStatus(Page::statusUnpublished)) {
-			$parentEditable = $parent->editable();
-		} else {
-			// temporarily put the parent in an unpublished status so that we can check it from 
-			// the proper context: when page-publish permission exists, a page not not editable
-			// if a user doesn't have page-publish permission to it, even though it may still
-			// be editable if it was unpublished. 
-			$parent->addStatus(Page::statusUnpublished); 
-			$parentEditable = $parent->editable(); 
-			$parent->removeStatus(Page::statusUnpublished); 
-		}
-		
 		foreach($allTemplates as $t) {
 			
 			if($t->noParents == -1) {
@@ -636,9 +637,7 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 			} else if($t->noParents) {
 				continue;
 			}
-			if($t->useRoles && !$user->hasPermission('page-create', $t)) continue;  
-			if(!$t->useRoles && !$parentEditable) continue; 
-			if(!$t->useRoles && !$user->hasPermission('page-create', $parent)) continue;
+			if(!$this->isCreatableTemplate($t, $parent)) continue;
 
 			if(count($allParents) == 1) {
 				if(count($parent->template->childTemplates)) {
@@ -697,6 +696,49 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$this->allowedTemplates = $templates;
 
 		return $templates; 
+	}
+
+	/**
+	 * Does the user have page-create permission for the given template when adding a page to the given parent?
+	 *
+	 * A template that does not define access (useRoles) inherits it from the parent, in which case the
+	 * parent must also be editable.
+	 *
+	 * @param Template $template
+	 * @param Page $parent
+	 * @return bool
+	 * @since 3.0.277
+	 *
+	 */
+	protected function isCreatableTemplate(Template $template, Page $parent) {
+		$user = $this->wire()->user;
+		if($template->useRoles) return $user->hasPermission('page-create', $template);
+		return $this->isEditableParent($parent) && $user->hasPermission('page-create', $parent);
+	}
+
+	/**
+	 * Is the given parent editable in the context of adding an (unpublished) page to it?
+	 *
+	 * @param Page $parent
+	 * @return bool
+	 * @since 3.0.277
+	 *
+	 */
+	protected function isEditableParent(Page $parent) {
+		if(isset($this->editableParents[$parent->id])) return $this->editableParents[$parent->id];
+		if($parent->hasStatus(Page::statusUnpublished)) {
+			$editable = $parent->editable();
+		} else {
+			// temporarily put the parent in an unpublished status so that we can check it from
+			// the proper context: when page-publish permission exists, a page is not editable
+			// if a user doesn't have page-publish permission to it, even though it may still
+			// be editable if it was unpublished.
+			$parent->addStatus(Page::statusUnpublished);
+			$editable = $parent->editable();
+			$parent->removeStatus(Page::statusUnpublished);
+		}
+		$this->editableParents[$parent->id] = $editable;
+		return $editable;
 	}
 
 	/**

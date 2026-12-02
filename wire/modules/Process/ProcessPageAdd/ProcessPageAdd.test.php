@@ -4,6 +4,124 @@
 class WireTest_ProcessPageAdd extends WireTest {
 
 	public function execute() {
+		$this->testBookmarkLabels();
+		$this->testCreatePermission();
+	}
+
+	/**
+	 * Add New navigation and parent selection only offer templates the user has page-create permission
+	 * for, whether defined by the template or inherited from the parent (processwire/processwire-issues#1922)
+	 *
+	 */
+	protected function testCreatePermission() {
+		$wire = $this->wire();
+		$templates = $wire->templates;
+		$pages = $wire->pages;
+		$roles = $wire->roles;
+		$users = $wire->users;
+		$session = $wire->session;
+		$prefix = 'wire-test-ppa-';
+		$names = array('p' => "{$prefix}p", 'q' => "{$prefix}q", 'c1' => "{$prefix}c1", 'c2' => "{$prefix}c2", 'c3' => "{$prefix}c3");
+		$cleanup = function() use($templates, $pages, $roles, $users, $names, $prefix) {
+			foreach($pages->find("name^=$prefix, include=all") as $p) $pages->delete($p, true);
+			$u = $users->get('wire_test_ppa_user');
+			if($u->id) $users->delete($u);
+			$r = $roles->get('wire-test-ppa-role');
+			if($r->id) $roles->delete($r);
+			foreach(array_reverse($names) as $name) {
+				$t = $templates->get($name);
+				if(!$t) continue;
+				$fg = $t->fieldgroup;
+				$templates->delete($t);
+				if($fg) $this->wire()->fieldgroups->delete($fg);
+			}
+		};
+		$cleanup();
+		$userPrevious = $wire->user;
+		$module = $this->wire(new ProcessPageAdd());
+		$navPrevious = $session->getFor($module, 'nav');
+		$countPrevious = $session->getFor($module, 'numAddable');
+		try {
+			$role = $roles->add('wire-test-ppa-role');
+			$role->addPermission('page-edit');
+			$roles->save($role);
+			$guest = $roles->getGuestRole();
+			$t = array();
+			foreach($names as $key => $name) {
+				$t[$key] = $templates->new($name);
+				$t[$key]->fieldgroup->add('title');
+				$t[$key]->fieldgroup->save();
+			}
+			// p: role can add children and create pages, q: role can add children but not create pages
+			foreach(array('p', 'q') as $key) {
+				$t[$key]->useRoles = 1;
+				$t[$key]->setRoles(array($guest, $role), 'view');
+				$t[$key]->setRoles(array($role), 'edit');
+				$t[$key]->setRoles(array($role), 'add');
+				$t[$key]->childTemplates = array($t['c1']->id, $t['c2']->id, $t['c3']->id);
+				$templates->save($t[$key]);
+			}
+			$t['p']->setRoles(array($role), 'create');
+			$templates->save($t['p']);
+			// c1 and c2 define access, and role can create only c2, c3 inherits access from its parent
+			foreach(array('c1', 'c2') as $key) {
+				$t[$key]->useRoles = 1;
+				$t[$key]->setRoles(array($guest, $role), 'view');
+				$t[$key]->setRoles(array($role), 'edit');
+			}
+			$t['c2']->setRoles(array($role), 'create');
+			foreach(array('c1', 'c2', 'c3') as $key) {
+				$t[$key]->parentTemplates = array($t['p']->id);
+				$templates->save($t[$key]);
+			}
+			$home = $pages->get('/');
+			$p1 = $pages->new(array('template' => $t['p'], 'parent' => $home, 'name' => "{$prefix}p1", 'title' => 'PPA P1'));
+			$user = $users->add('wire_test_ppa_user');
+			$user->addRole($role);
+			$users->save($user);
+			$users->setCurrentUser($user);
+			$navTemplates = function() use($module, $session, $templates) {
+				$session->removeFor($module, 'nav');
+				$data = $module->executeNavJSON(array('getArray' => true));
+				$a = array();
+				foreach($data['list'] as $item) {
+					if(!empty($item['template_id'])) $a[] = $templates->get($item['template_id'])->name . ($item['parent_id'] ? '' : '*');
+				}
+				sort($a);
+				return implode(' ', $a);
+			};
+			$this->check('Add New with one parent lists only templates user can create', "{$names['c2']} {$names['c3']}", $navTemplates());
+			// with two possible parents, c3 is listed since its access depends on the parent chosen
+			$p2 = $pages->new(array('template' => $t['p'], 'parent' => $home, 'name' => "{$prefix}p2", 'title' => 'PPA P2'));
+			$this->check('Add New with multiple parents lists only templates user can create', "{$names['c2']}* {$names['c3']}*", $navTemplates());
+			// parent selection for c3 includes parents where its inherited access allows create (p, not q)
+			$users->setCurrentUser($userPrevious);
+			foreach(array('c1', 'c2', 'c3') as $key) {
+				$t[$key]->parentTemplates = array($t['p']->id, $t['q']->id);
+				$templates->save($t[$key]);
+			}
+			$q1 = $pages->new(array('template' => $t['q'], 'parent' => $home, 'name' => "{$prefix}q1", 'title' => 'PPA Q1'));
+			$users->setCurrentUser($user);
+			$wire->input->get->template_id = $t['c3']->id;
+			$out = $this->wire(new ProcessPageAdd())->executeTemplate();
+			$this->check('parent selection includes parents where template can be created', true, strpos($out, "value='$p1->id'") !== false && strpos($out, "value='$p2->id'") !== false);
+			$this->check('parent selection excludes parents where template cannot be created', false, strpos($out, "value='$q1->id'") !== false);
+		} finally {
+			$wire->input->get->template_id = null;
+			$users->setCurrentUser($userPrevious);
+			if($navPrevious === null) $session->removeFor($module, 'nav');
+				else $session->setFor($module, 'nav', $navPrevious);
+			if($countPrevious === null) $session->removeFor($module, 'numAddable');
+				else $session->setFor($module, 'numAddable', $countPrevious);
+			$cleanup();
+		}
+	}
+
+	/**
+	 * Bookmark labels in the Add New navigation are entity encoded
+	 *
+	 */
+	protected function testBookmarkLabels() {
 		$wire = $this->wire();
 		$module = $this->wire(new WireTestable_ProcessPageAdd());
 		$userPrevious = $wire->user;
