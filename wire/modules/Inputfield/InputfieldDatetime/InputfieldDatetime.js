@@ -205,6 +205,13 @@ jQuery(document).ready(function($) {
 		InputfieldDatetimeDatepicker($(this)); 
 	});
 
+	// init inline and button datepickers in AJAX-loaded Inputfields
+	$(document).on('reloaded', '.Inputfield', function() {
+		$(this).find("input.InputfieldDatetimeDatepicker:not(.InputfieldDatetimeDatepicker3):not(.initDatepicker)").each(function() {
+			InputfieldDatetimeDatepicker($(this));
+		});
+	});
+
 	// init datepicker that should appear on focus (3) of text input, that wasn't present at document.ready
 	$(document).on('focus', 'input.InputfieldDatetimeDatepicker3:not(.hasDatepicker)', function() {
 		InputfieldDatetimeDatepicker($(this));
