@@ -448,7 +448,8 @@ class LanguageSupport extends WireData implements Module, ConfigurableModule {
 		}
 
 		// check if this is a language alternate field (i.e. title_es or title)
-		if($this->LanguageSupportFields) {
+		// multi-language fields render all of their languages even if they also have alternates
+		if($this->LanguageSupportFields && !$inputfield->getSetting('useLanguages')) {
 			$language = $this->LanguageSupportFields->isAlternateField($name);
 			if($language) {
 				$event->return = $this->wrapInputfieldOutput($event->return, $inputfield->attr('id'), $language); 			

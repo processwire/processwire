@@ -84,6 +84,7 @@ class WireTest_LanguageSupport extends WireTest {
 		$this->testPageNameHooks();
 		$this->testLocaleHelpers();
 		$this->testLanguageAlternateFields();
+		$this->testLanguageAlternateFieldsRender();
 	}
 
 	/**
@@ -530,6 +531,39 @@ class WireTest_LanguageSupport extends WireTest {
 		$page->set($baseName, '');
 		$page->set($altName, '');
 		$page->save();
+	}
+
+	/**
+	 * A multi-language field that also has language-alternate fields still renders all of its
+	 * languages, while a non-multi-language one renders only the default language input
+	 * (processwire/processwire-issues#1935)
+	 *
+	 */
+	protected function testLanguageAlternateFieldsRender() {
+		if(!$this->altFieldName || !$this->wire()->modules->isInstalled('LanguageSupportFields')) {
+			$this->ok('Language-alternate fields not available, skipping render test');
+			return;
+		}
+		$languages = $this->wire()->languages;
+		$modules = $this->wire()->modules;
+		$name = $this->altBaseName;
+		$expected = [];
+		foreach($languages as $language) {
+			$expected[] = $language->isDefault() ? $name : "{$name}__$language->id";
+		}
+		$getRenderedNames = function(Inputfield $inputfield) use($name) {
+			preg_match_all('/\bname=["\'](' . preg_quote($name, '/') . '(?:__\d+)?)["\']/', $inputfield->render(), $matches);
+			return $matches[1];
+		};
+		
+		$inputfield = $modules->get('InputfieldText');
+		$inputfield->attr('name', $name);
+		$inputfield->set('useLanguages', true);
+		$this->check('Multi-language field with alternates renders all languages', $expected, $getRenderedNames($inputfield));
+		
+		$inputfield = $modules->get('InputfieldText');
+		$inputfield->attr('name', $name);
+		$this->check('Non-multi-language field with alternates renders default language only', [$name], $getRenderedNames($inputfield));
 	}
 
 	/**
