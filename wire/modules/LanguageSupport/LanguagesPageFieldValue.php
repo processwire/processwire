@@ -326,8 +326,14 @@ class LanguagesPageFieldValue extends Wire implements LanguagesValueInterface, \
 		
 		if($languageValue === '' && $defaultValue !== '' && $this->field) {
 			// value is blank
-			if(((int) $this->field->get('langBlankInherit')) === self::langBlankInheritDefault
-				|| ($this->field->name === 'title' && $template->name === 'admin')) {
+			$field = $this->field;
+			if(!($field->flags & Field::flagFieldgroupContext) && $this->page && $this->page->template) {
+				// values loaded unformatted may still hold the field without template context
+				$fieldgroup = $this->page->template->fieldgroup;
+				if($fieldgroup->hasFieldContext($field)) $field = $fieldgroup->getFieldContext($field);
+			}
+			if(((int) $field->get('langBlankInherit')) === self::langBlankInheritDefault
+				|| ($field->name === 'title' && $template->name === 'admin')) {
 				// inherit value from default language
 				$languageValue = $defaultValue; 
 			}

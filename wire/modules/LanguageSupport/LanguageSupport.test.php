@@ -76,6 +76,7 @@ class WireTest_LanguageSupport extends WireTest {
 		$this->testLanguageObject();
 		$this->testLanguageSwitching();
 		$this->testLanguagesPageFieldValue();
+		$this->testLanguageValueFieldContext();
 		$this->testInputfieldLanguageValues();
 		$this->testPageLanguageHooks();
 		$this->testTranslator();
@@ -261,6 +262,65 @@ class WireTest_LanguageSupport extends WireTest {
 		$value->setLanguageValues(array('default' => '', $default->id => 'Default by ID'), true);
 		$this->check('setLanguageValues(id) sets default value', 'Default by ID', $value->getDefaultValue());
 		$this->check('getNonEmptyValue() returns non-empty value', 'Default by ID', $value->getNonEmptyValue('fallback'));
+	}
+
+	/**
+	 * Field inheritance overrides must apply even when a value was loaded unformatted.
+	 */
+	protected function testLanguageValueFieldContext() {
+		$other = $this->getOtherLanguage();
+		if(!$other) return;
+		$user = $this->wire()->user;
+		$originalLanguage = $user->language;
+		$template = clone $this->getTestPage()->template;
+		$fieldgroup = clone $template->fieldgroup;
+		$template->fieldgroup = $fieldgroup;
+		$template->noLang = 0;
+		$field = clone $this->wire()->fields->get('title');
+		$page = $this->wire()->pages->newPage($template);
+		try {
+			$user->setQuietly('language', $other);
+			foreach([0 => 1, 1 => 0] as $global => $context) {
+				$field->langBlankInherit = $global;
+				$fieldgroup->setFieldContextArray($field->id, ['langBlankInherit' => $context]);
+				$value = new LanguagesPageFieldValue($page, $field, ['default' => 'Default title']);
+				$page->of(false);
+				$page->title = $value;
+				$this->check("Raw blank translation is unchanged with context $context", '', $page->getLanguageValue($other, 'title'));
+				$page->of(true);
+				$expected = $context ? '' : 'Default title';
+				$this->check("Formatted title follows context $context instead of global $global", $expected, $page->title);
+				$this->check("Formatted language access follows context $context", $expected, $page->getLanguageValue($other, 'title'));
+				$value->setLanguageValue($other, 'Translated title');
+				$this->check("Nonblank translation is preserved with context $context", 'Translated title', (string) $value);
+			}
+			$owner = clone $this->getTestPage();
+			$ownerTemplate = clone $owner->template;
+			$ownerTemplate->noLang = 0;
+			$owner->template = $ownerTemplate;
+			$repeater = $this->wire(new RepeaterPage($template));
+			$repeater->setForPage($owner);
+			$field->langBlankInherit = LanguagesPageFieldValue::langBlankInheritDefault;
+			$fieldgroup->setFieldContextArray($field->id, ['langBlankInherit' => LanguagesPageFieldValue::langBlankInheritNone]);
+			$value = new LanguagesPageFieldValue($repeater, $field, ['default' => 'Default title']);
+			$this->check('Repeater blank translation follows its own template context', '', (string) $value);
+			$ownerTemplate->noLang = 1;
+			$this->check('Repeater still inherits noLang from its owner', 'Default title', (string) $value);
+			$value->setLanguageValue($other, 'Translated title');
+			$this->check('Repeater owner noLang still overrides nonblank translations', 'Default title', (string) $value);
+			$fieldgroup->setFieldContextArray($field->id, ['langBlankInherit' => LanguagesPageFieldValue::langBlankInheritDefault]);
+			$field->flags = $field->flags | Field::flagFieldgroupContext;
+			$field->langBlankInherit = LanguagesPageFieldValue::langBlankInheritNone;
+			$value = new LanguagesPageFieldValue($page, $field, ['default' => 'Default title']);
+			$this->check('An explicitly contextual field keeps its inheritance setting', '', (string) $value);
+			$admin = $this->wire()->pages->get($this->wire()->config->adminRootPageID);
+			$adminValue = new LanguagesPageFieldValue($admin, $field, ['default' => 'Admin title']);
+			$this->check('Admin title still inherits the default when blank', 'Admin title', (string) $adminValue);
+			$user->setQuietly('language', $this->wire()->languages->getDefault());
+			$this->check('Default language still uses its own value', 'Default title', (string) $value);
+		} finally {
+			$user->setQuietly('language', $originalLanguage);
+		}
 	}
 
 	/**
