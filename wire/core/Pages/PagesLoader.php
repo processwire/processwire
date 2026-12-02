@@ -748,6 +748,9 @@ class PagesLoader extends Wire {
 					// set blank values where joinField didn't appear on page row 
 					$blankValue = $field->type->getBlankValue($page, $field);
 					$page->setFieldValue($field->name, $blankValue, false);
+					// blank value is already awake, so remove from wakeup queue that setFieldValue()
+					// added it to, as waking it may produce a non-blank value (#1951)
+					$page->wakeupNameQueue($field->name, false);
 				}
 			}
 
@@ -1332,6 +1335,8 @@ class PagesLoader extends Wire {
 					// check autojoin not allowed, otherwise merge in the autojoin query
 					$fieldtype = $field->type;
 					if(!$fieldtype || !$fieldtype->getLoadQueryAutojoin($field, $query)) continue; 
+					// FieldtypeMulti selects values with subqueries so does not need its table joined
+					if($fieldtype instanceof FieldtypeMulti) continue;
 					// complete autojoin
 					$query->leftjoin("$table ON $table.pages_id=pages.id"); // QA
 				}
@@ -2165,12 +2170,18 @@ class PagesLoader extends Wire {
 			$table = $field->getTable();
 		
 			// build selects and joins
-			foreach(array_keys($schema) as $colName) {
-				if($options['useFieldtypeMulti'] && $fieldtype instanceof FieldtypeMulti) {
-					$sep = FieldtypeMulti::multiValueSeparator;
-					$orderBy = "ORDER BY $table.sort";
-					$selects[] = "GROUP_CONCAT($table.$colName $orderBy SEPARATOR '$sep') AS `{$table}__$colName`";
-				} else {
+			if($options['useFieldtypeMulti'] && $fieldtype instanceof FieldtypeMulti) {
+				// select with subqueries rather than joins so multiple multi-value fields do not multiply rows,
+				// and quote() the separator so its NUL byte is escaped rather than in the SQL (#1951)
+				$sep = $database->quote(FieldtypeMulti::multiValueSeparator);
+				$alias = $table . '__aj';
+				foreach(array_keys($schema) as $colName) {
+					$selects[] =
+						"(SELECT GROUP_CONCAT($alias.$colName ORDER BY $alias.sort SEPARATOR $sep) " .
+						"FROM $table AS $alias WHERE $alias.pages_id=pages.id) AS `{$table}__$colName`";
+				}
+			} else {
+				foreach(array_keys($schema) as $colName) {
 					$selects[] = "$table.$colName AS {$table}__$colName";
 				}
 				$joins[$table] = "LEFT JOIN $table ON $table.pages_id=pages.id";

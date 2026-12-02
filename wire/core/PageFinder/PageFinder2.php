@@ -1931,7 +1931,10 @@ class PageFinder2 extends Wire {
 					$joinTable = $database->escapeTable($joinField->getTable());
 					if(!$joinTable || !$joinField->type) continue;
 					if($joinField->type->getLoadQueryAutojoin($joinField, $query)) {
-						$autojoinTables[$joinTable] = $joinTable; // added at end if not already joined
+						if(!$joinField->type instanceof FieldtypeMulti) {
+							// FieldtypeMulti selects values with subqueries so does not need its table joined
+							$autojoinTables[$joinTable] = $joinTable; // added at end if not already joined
+						}
 						$this->pageArrayData['joinFields'][$joinField->name] = true;
 					} else {
 						// fieldtype does not support autojoin

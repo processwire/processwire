@@ -31,6 +31,7 @@ class WireTest_PageFinder extends WireTest {
 		$this->testPageFinder2MultiValueSort();
 		$this->testAdvancedSearchCommands();
 		$this->testJoinFieldsWithComparisons();
+		$this->testJoinMultiValueFields();
 		$this->testSortTieBreaker();
 	}
 
@@ -113,6 +114,94 @@ class WireTest_PageFinder extends WireTest {
 			$template->fieldgroup->remove($field);
 			$template->fieldgroup->save();
 			$fields->delete($field);
+			$pages->uncacheAll();
+		}
+	}
+
+	/**
+	 * Joining multi-value fields with findJoin() or autojoin loads each field’s values correctly: with a
+	 * not-empty selector on the same field, with other multi-value fields joined, when a selector on the
+	 * same field matches only some of its values, and when a page has no value (processwire/processwire-issues#1951)
+	 *
+	 */
+	protected function testJoinMultiValueFields() {
+		$pages = $this->wire()->pages;
+		$fields = $this->wire()->fields;
+		$config = $this->wire()->config;
+		$template = $this->wire()->templates->get($this->childTemplateName);
+		$refsName = WireTests::fieldPrefix . 'pagefinder_join_refs';
+		$optsName = WireTests::fieldPrefix . 'pagefinder_join_opts';
+		foreach(array($refsName, $optsName) as $name) {
+			$field = $fields->get($name);
+			if($field) $fields->delete($field);
+		}
+		$refs = $fields->new('FieldtypePage', $refsName);
+		$refs->derefAsPage = FieldtypePage::derefAsPageArray;
+		$refs->save();
+		$opts = $fields->new('FieldtypeOptions', $optsName);
+		/** @var FieldtypeOptions $fieldtype */
+		$fieldtype = $opts->type;
+		$fieldtype->manager->setOptionsString($opts, "1=One\n2=Two\n3=Three", false);
+		$template->fieldgroup->add($refs);
+		$template->fieldgroup->add($opts);
+		$template->fieldgroup->save();
+		$parent = $this->getTestPage();
+		$p = array();
+		foreach(array('a', 'b', 'c') as $n) $p[$n] = $pages->get("parent=$parent, name=pagefinder-test-$n, include=all");
+		$settings = $config->PageFinder;
+		try {
+			// a has refs b and c and options 1 and 2, b has ref a and no options, c has neither
+			$p['a']->of(false);
+			$p['a']->set($refsName, array($p['b']->id, $p['c']->id));
+			$p['a']->set($optsName, array(1, 2));
+			$p['a']->save();
+			$p['b']->of(false);
+			$p['b']->set($refsName, array($p['a']->id));
+			$p['b']->save();
+			$sel = "parent=$parent, template=$this->childTemplateName, include=all, sort=name";
+			$aRefs = $p['b']->id . ',' . $p['c']->id;
+			foreach(array(1, 2) as $version) {
+				$config->PageFinder = array('version' => $version);
+				$v = "(PageFinder v$version)";
+				$pages->uncacheAll();
+				try {
+					$names = $pages->findJoin("$sel, $refsName!=", array($refsName))->implode('|', 'name');
+				} catch(\Exception $e) {
+					$names = $e->getMessage();
+				}
+				$this->check("findJoin() with not-empty selector on the joined field $v", 'pagefinder-test-a|pagefinder-test-b', $names);
+				$pages->uncacheAll();
+				$items = $pages->findJoin($sel, array($refsName, $optsName));
+				$this->check("multi-value field joined with another multi-value field $v", $aRefs, $items->get('name=pagefinder-test-a')->get($refsName)->implode(',', 'id'));
+				$this->check("page without options has none when joined $v", '', $items->get('name=pagefinder-test-b')->get($optsName)->implode(',', 'id'));
+				$this->check("page without refs or options has none when joined $v", '|', $items->get('name=pagefinder-test-c')->get($refsName)->implode(',', 'id') . '|' . $items->get('name=pagefinder-test-c')->get($optsName)->implode(',', 'id'));
+				$pages->uncacheAll();
+				$item = $pages->findJoin("$sel, $refsName=" . $p['b']->id, array($refsName))->first();
+				$this->check("selector on the joined field does not limit its loaded values $v", $aRefs, $item ? $item->get($refsName)->implode(',', 'id') : '');
+			}
+			// the autojoin query has no NUL byte, and two multi-value fields do not multiply each other’s values
+			$query = $this->wire(new DatabaseQuerySelect());
+			$query->select('pages.id')->from('pages')->where('pages.id=' . (int) $p['a']->id);
+			foreach(array($refs, $opts) as $field) $field->type->getLoadQueryAutojoin($field, $query);
+			$this->check('autojoin query has no NUL byte', false, strpos($query->getQuery(), "\0") !== false);
+			$row = $query->execute()->fetch(\PDO::FETCH_ASSOC);
+			$this->check('autojoined options are not multiplied by refs', '1,2', str_replace("\0", '', (string) $row[$optsName . '__data']));
+			// permanent autojoin
+			foreach(array($refs, $opts) as $field) {
+				$field->addFlag(Field::flagAutojoin);
+				$field->save();
+			}
+			$pages->uncacheAll();
+			$items = $pages->getById(array($p['a']->id, $p['b']->id));
+			$this->check('autojoin field flag loads all values', $aRefs, $items->get('name=pagefinder-test-a')->get($refsName)->implode(',', 'id'));
+			$this->check('autojoin field flag: page without options has none', '', $items->get('name=pagefinder-test-b')->get($optsName)->implode(',', 'id'));
+		} finally {
+			$config->PageFinder = $settings;
+			$template->fieldgroup->remove($refs);
+			$template->fieldgroup->remove($opts);
+			$template->fieldgroup->save();
+			$fields->delete($refs);
+			$fields->delete($opts);
 			$pages->uncacheAll();
 		}
 	}

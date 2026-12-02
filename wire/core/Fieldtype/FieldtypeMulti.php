@@ -891,6 +891,8 @@ abstract class FieldtypeMulti extends Fieldtype {
 	/**
 	 * Return the query used for Autojoining this field (if different from getLoadQuery) or NULL if autojoin not allowed. 
 	 *
+	 * Values are selected with subqueries, so callers do not join the field’s table for FieldtypeMulti fields.
+	 *
 	 * @param Field $field
 	 * @param DatabaseQuerySelect $query
 	 * @return DatabaseQuerySelect|NULL
@@ -904,17 +906,22 @@ abstract class FieldtypeMulti extends Fieldtype {
 			if(count($orderByCols) > 0) return null;
 		}
 		$table = $database->escapeTable($field->table);	
+		$alias = $table . '__aj';
 		$schemaAll = $this->getDatabaseSchema($field);
 		$schema = $this->trimDatabaseSchema($schemaAll); 
 		$fieldName = $database->escapeCol($field->name); 
-		$separator = self::multiValueSeparator; 
-		$orderBy = '';
-		if($field->distinctAutojoin) {
-			if(isset($schemaAll['sort'])) $orderBy = "ORDER BY $table.sort";
-			$table = "DISTINCT $table";
-		}
+		// quote() escapes the NUL byte in the separator, which must not appear in SQL as-is (#1951)
+		$separator = $database->quote(self::multiValueSeparator);
+		$distinct = $field->distinctAutojoin ? 'DISTINCT ' : '';
+		$orderBy = isset($schemaAll['sort']) ? "ORDER BY $alias.sort" : '';
+		// each column is selected with its own subquery rather than a join of the field’s table, so that
+		// multiple autojoined multi-value fields do not multiply rows, and a selector that matches the same
+		// field does not limit which values are loaded (#1951)
 		foreach($schema as $key => $unused) {
-			$query->select("GROUP_CONCAT($table.$key $orderBy SEPARATOR '$separator') AS `{$fieldName}__$key`"); // QA
+			$query->select(
+				"(SELECT GROUP_CONCAT($distinct$alias.$key $orderBy SEPARATOR $separator) " .
+				"FROM $table AS $alias WHERE $alias.pages_id=pages.id) AS `{$fieldName}__$key`"
+			); // QA
 		}		
 		return $query; 
 	}
