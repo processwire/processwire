@@ -56,7 +56,7 @@ class Language extends Page {
 	public function get($key) {
 		if($key === 'translator') return $this->translator();
 		if($key === 'porter') return $this->porter();
-		if($key === 'isDefault' || $key == 'isDefaultLanguage') return $this->isDefaultLanguage;
+		if($key === 'isDefault' || $key == 'isDefaultLanguage') return $this->isDefault();
 		if($key === 'isCurrent') return $this->isCurrent();
 		return parent::get($key); 
 	}
