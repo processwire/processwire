@@ -5095,8 +5095,12 @@ button.ui-button.pw-button-dropdown-main {
 
 #offcanvas-toggle {
 	position: fixed;
-	z-index: 9999;
+	z-index: 100; /* above masthead (99) but below modal dialogs and panels */
 	top: 15px;
+}
+
+body.uk-offcanvas-container #offcanvas-toggle {
+	z-index: 1001; /* above the open offcanvas nav (1000) since it is also the close button */
 }
 
 #offcanvas-nav .pw-search-form {
