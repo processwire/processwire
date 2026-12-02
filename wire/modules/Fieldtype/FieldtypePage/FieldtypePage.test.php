@@ -202,6 +202,54 @@ class WireTest_FieldtypePage extends WireTest {
 		$this->testTrashPageRefs();
 		$this->testTrashPageRefsChunkBoundary();
 		$this->testOrOfNames();
+		$this->testSetValueTypes();
+	}
+
+	/**
+	 * Setting a multi-page field to a PageArray replaces its value, while setting it to a page ID, Page,
+	 * array or string adds to it (processwire/processwire-issues#1900), including a string of multiple paths
+	 *
+	 */
+	protected function testSetValueTypes() {
+		$pages = $this->wire()->pages;
+		$name = $this->fieldName;
+		$page = $this->getTestPage();
+		$ids = $pages->findIDs("has_parent!=2, id>1, id!=$page->id, template!=user|role|permission|language, include=hidden, sort=id, limit=4");
+		if(count($ids) < 4) {
+			$this->li('Skipped set value type checks: fewer than 4 pages to reference');
+			return;
+		}
+		list($a, $b, $c, $d) = $ids;
+		$pathC = $pages->get($c)->path;
+		$pathD = $pages->get($d)->path;
+		$cases = array(
+			'PageArray replaces' => array($pages->getById(array($c, $d)), "$c,$d"),
+			'Page adds' => array($pages->get($c), "$a,$b,$c"),
+			'page ID adds' => array($c, "$a,$b,$c"),
+			'pipe-separated IDs add' => array("$c|$d", "$a,$b,$c,$d"),
+			'array of IDs adds' => array(array($c, $d), "$a,$b,$c,$d"),
+			'-ID removes' => array("-$b", "$a"),
+			'newline-separated paths add' => array("$pathC\n$pathD", "$a,$b,$c,$d"),
+			'pipe-separated paths add' => array("$pathC|$pathD", "$a,$b,$c,$d"),
+		);
+		try {
+			foreach($cases as $label => $case) {
+				list($value, $expected) = $case;
+				$page->of(false);
+				$page->set($name, $pages->getById(array($a, $b)));
+				$page->save($name);
+				$page = $pages->getFresh($page->id);
+				$page->of(false);
+				$page->set($name, $value);
+				$page->save($name);
+				$page = $pages->getFresh($page->id);
+				$this->check("set value type: $label", $expected, $page->get($name)->implode(',', 'id'));
+			}
+		} finally {
+			$page->of(false);
+			$page->set($name, null);
+			$page->save($name);
+		}
 	}
 
 	/**

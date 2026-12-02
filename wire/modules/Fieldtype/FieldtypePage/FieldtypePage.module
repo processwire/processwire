@@ -745,8 +745,8 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 			// CSV string separated by '|' characters
 			$result = $pages->getById(explode('|', $value)); 	
 
-		} else if(strlen($value) && $value[0] == '/') {
-			// path to page
+		} else if(strlen($value) && $value[0] == '/' && strpos($value, "\n") === false && strpos($value, '|') === false) {
+			// path to page (multiple paths are handled by the next condition)
 			$result = $pages->get($value);
 
 		} else if(strpos($value, "\n") !== false || strpos($value, '|') !== false) {
