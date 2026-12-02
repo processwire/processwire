@@ -170,6 +170,11 @@ function setupSelectedImage() {
 				start: function() {
 					$form.addClass('resizing_active'); 
 				},
+				resize: function() {
+					// size changed by user, so existing size no longer applies on insert
+					$img.removeAttr('data-insert-width');
+					populateResizeDimensions();
+				},
 				stop: function() {
 					$img.attr('width', $img.width()).attr('height', $img.height());
 					if(originalWidth != $img.width()) {
@@ -186,8 +191,7 @@ function setupSelectedImage() {
 					}
 					$form.removeClass('resizing_active'); 
 					if($("#resize_action").hasClass('on')) $("#resize_action").trigger('click').mouseout();
-				},
-				resize: populateResizeDimensions
+				}
 			});
 			$img.addClass('resizable_setup');
 		}
@@ -357,6 +361,9 @@ function setupSelectedImage() {
 			
 			var wRounded = Math.round(w);
 			var hRounded = Math.round(h);
+
+			// size changed by user, so existing size no longer applies on insert
+			$img.removeAttr('data-insert-width');
 
 			setupImageResizable();
 			$("#input_height").val(hRounded);

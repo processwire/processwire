@@ -980,6 +980,11 @@ class ProcessPageEditImageSelect extends Process implements ConfigurableModule {
 		// determine width/height we will display image at in editor, so that it fits
 		$width = (int) $input->get('width'); 
 		$height = (int) $input->get('height'); 
+
+		// when editing an image already in the RTE, remember its existing width so that it is
+		// kept on insert unless changed here, since the editor may scale it down to fit the window
+		if($width && $this->rte) $attrs['data-insert-width'] = $width;
+
 		if(!$width) $width = $this->editWidth; 
 		if(!$width) $width = '';
 		if(!$height) $height = $this->editHeight; 

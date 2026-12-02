@@ -238,7 +238,7 @@
 
 								var $i = $iframe.contents();
 								var $img = jQuery("#selected_image", $i); 
-								var width = $img.attr('width');
+								var width = $img.attr('data-insert-width') || $img.attr('width'); // data-insert-width: existing size when unchanged
 								var height = $img.attr('height'); 
 								var alt = jQuery("#selected_image_description", $i).val();
 								var caption = jQuery("#selected_image_caption", $i).is(":checked") ? true : false;
@@ -323,6 +323,12 @@
 							if(!width) width = $img.width();
 							var height = $img.attr('height'); 
 							if(!height) height = $img.height();
+							var insertWidth = parseInt($img.attr('data-insert-width'));
+							if(insertWidth > 0 && insertWidth != width) {
+								// keep existing size of image being edited (rather than size it was scaled to for display)
+								height = Math.round(height * (insertWidth / width));
+								width = insertWidth;
+							}
 							var file = $img.attr('src'); 
 							var page_id = jQuery("#page_id", $i).val();
 							var hidpi = jQuery("#selected_image_hidpi", $i).is(":checked") ? 1 : 0;

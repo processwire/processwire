@@ -40,7 +40,7 @@ function pwTinyMCE_image(editor) {
 	 */
 	function insertImage(src, $i) {
 		var $img = $('#selected_image', $i);
-		var width = $img.attr('width');
+		var width = $img.attr('data-insert-width') || $img.attr('width'); // data-insert-width: existing size when unchanged
 		var alt = $("#selected_image_description", $i).val();
 		var caption = $("#selected_image_caption", $i).is(":checked");
 		var $hidpi = $("#selected_image_hidpi", $i);
@@ -122,6 +122,7 @@ function pwTinyMCE_image(editor) {
 		var $img = $('#selected_image', $i);
 		var width = $img.attr('width');
 		var height = $img.attr('height');
+		var insertWidth = parseInt($img.attr('data-insert-width'));
 		var file = $img.attr('src');
 		var imagePageId = $('#page_id', $i).val();
 		var hidpi = $("#selected_image_hidpi", $i).is(":checked") ? 1 : 0;
@@ -135,6 +136,12 @@ function pwTinyMCE_image(editor) {
 		if(!width) width = $img.width();
 		if(!height) height = $img.height();
 		
+		if(insertWidth > 0 && insertWidth != width) {
+			// keep existing size of image being edited (rather than size it was scaled to for display)
+			height = Math.round(height * (insertWidth / width));
+			width = insertWidth;
+		}
+
 		file = file.substring(file.lastIndexOf('/')+1);
 		
 		if(typeof ProcessWire.config.PagesVersions !== 'undefined') {
