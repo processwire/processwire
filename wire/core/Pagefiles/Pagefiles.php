@@ -354,7 +354,11 @@ class Pagefiles extends WireArray implements PageFieldValueInterface {
 			
 		} else if($item instanceof Pagefile) {
 			$page = $this->get('page');	
-			if($page && "$page" !== "$item->page") {
+			$field = $this->getField();
+			$itemField = $item->field;
+			// Different fields need independent files even when they share the page's directory.
+			$differentField = $field && $itemField && $field->id !== $itemField->id;
+			if($page && ("$page" !== "$item->page" || $differentField)) {
 				$newItem = clone $item;
 				$newItem->setPagefilesParent($this);
 				$newItem->install($item->filename);

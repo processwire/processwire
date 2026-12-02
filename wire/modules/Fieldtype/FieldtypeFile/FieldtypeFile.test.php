@@ -154,6 +154,49 @@ class WireTest_FieldtypeFile extends WireTest {
 
 		$this->testFormatValueKeepsModified($pdf1);
 		$this->testCustomFieldsTemplateUpgrade();
+		$this->testCrossFieldCopy($pdf1);
+	}
+
+	/**
+	 * A file added to another field on the same page must have independent ownership (#1863).
+	 */
+	protected function testCrossFieldCopy($filename) {
+		$pages = $this->wire()->pages;
+		$parent = $this->getTestPage();
+		foreach(['source', 'destination'] as $deleteFrom) {
+			$page = $pages->new(['parent' => $parent, 'template' => $parent->template, 'name' => 'wire-test-file-copy-' . uniqid()]);
+			try {
+				$page->of(false);
+				$source = $page->get($this->fieldName);
+				$destination = $page->get($this->fieldNameSingle);
+				$source->add($filename);
+				$page->save($this->fieldName);
+				$file = $source->first();
+				$file->description = 'Copied description';
+				$source->add($file);
+				$this->check('Re-adding to the same file field does not duplicate', 1, $source->count());
+				$destination->add($file);
+				$copy = $destination->first();
+				$this->check('Cross-field file is a separate object', false, $copy === $file);
+				$this->check('Cross-field file has a unique filename', false, $copy->filename === $file->filename);
+				$this->check('Cross-field file belongs to destination field', $this->fieldNameSingle, $copy->field->name);
+				$this->check('Cross-field file preserves description', $file->description, $copy->description);
+				$page->save();
+				$page = $pages->getFresh($page->id);
+				$page->of(false);
+				$source = $page->get($this->fieldName);
+				$destination = $page->get($this->fieldNameSingle);
+				$this->check('Both file copies exist after reload', true, is_file($source->first()->filename) && is_file($destination->first()->filename));
+				$remove = $deleteFrom === 'source' ? $source : $destination;
+				$keep = $deleteFrom === 'source' ? $destination : $source;
+				$keepFilename = $keep->first()->filename;
+				$remove->delete($remove->first());
+				$page->save($remove->field->name);
+				$this->check("Deleting $deleteFrom file preserves the other field's file", true, is_file($keepFilename));
+			} finally {
+				$pages->delete($page, true);
+			}
+		}
 	}
 
 	/**

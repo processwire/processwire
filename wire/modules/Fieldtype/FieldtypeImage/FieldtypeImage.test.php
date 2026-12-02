@@ -178,6 +178,46 @@ class WireTest_FieldtypeImage extends WireTest {
 		$p = $pages->get("template=$template, $name=\"\"");
 		if($p->id !== $page->id) $this->fail("Selector failed: $name=\"\"");
 		$this->li("Selector passed: $name=\"\"");
+		$this->testCrossFieldCopy($imgJpg);
+	}
+
+	/**
+	 * Same-page image field copies must survive deletion of either original or copy (#1863).
+	 */
+	protected function testCrossFieldCopy($filename) {
+		$pages = $this->wire()->pages;
+		$parent = $this->getTestPage();
+		foreach(['source', 'destination'] as $deleteFrom) {
+			$page = $pages->new(['parent' => $parent, 'template' => $parent->template, 'name' => 'wire-test-image-copy-' . uniqid()]);
+			try {
+				$page->of(false);
+				$source = $page->get($this->fieldName);
+				$destination = $page->get($this->fieldNameSingle);
+				$source->add($filename);
+				$page->save($this->fieldName);
+				$image = $source->first();
+				$destination->add($image);
+				$copy = $destination->first();
+				$this->check('Cross-field image remains a Pageimage', true, $copy instanceof Pageimage);
+				$this->check('Cross-field image is a separate object', false, $copy === $image);
+				$this->check('Cross-field image has a unique filename', false, $copy->filename === $image->filename);
+				$this->check('Cross-field image belongs to destination field', $this->fieldNameSingle, $copy->field->name);
+				$this->check('Cross-field image retains its dimensions', [$image->width, $image->height], [$copy->width, $copy->height]);
+				$page->save();
+				$page = $pages->getFresh($page->id);
+				$page->of(false);
+				$source = $page->get($this->fieldName);
+				$destination = $page->get($this->fieldNameSingle);
+				$remove = $deleteFrom === 'source' ? $source : $destination;
+				$keep = $deleteFrom === 'source' ? $destination : $source;
+				$keepFilename = $keep->first()->filename;
+				$remove->delete($remove->first());
+				$page->save($remove->field->name);
+				$this->check("Deleting $deleteFrom image preserves the other field's image", true, is_file($keepFilename));
+			} finally {
+				$pages->delete($page, true);
+			}
+		}
 	}
 
 	protected function ensureFields() {
