@@ -38,9 +38,26 @@ foreach($page->page_field as $item) {
 $page->page_field = $pages->find('template=product');
 $page->save('page_field');
 
+// Set by page IDs (replaces entire value)
+$page->page_field = $pages->getById('1234|1235'); // or getById([1234, 1235])
+$page->save('page_field');
+
 // Add a page
 $page->page_field->add($pages->get(1234));
 $page->page_field->add(1234); // same as above
+$page->save('page_field');
+
+// Setting the field to anything other than a PageArray ADDS to its value
+$page->page_field = 1234;               // adds page 1234
+$page->page_field = '1234|1235';        // adds pages 1234 and 1235
+$page->page_field = [1234, 1235];       // adds pages 1234 and 1235
+$page->page_field = '/path/to/page/';   // adds page by path (multiple paths separated by | or newline)
+$page->page_field = '-1234';            // removes page 1234
+$page->save('page_field');
+
+// Clear, then add (replaces entire value)
+$page->page_field = null;
+$page->page_field = '1234|1235';
 $page->save('page_field');
 
 // Add multiple pages at once
