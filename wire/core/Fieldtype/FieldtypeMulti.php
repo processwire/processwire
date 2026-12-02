@@ -35,6 +35,17 @@ abstract class FieldtypeMulti extends Fieldtype {
 	const multiValueSeparator = "\0,";
 
 	/**
+	 * Separator for multi values when using GROUP_CONCAT() on databases that cannot return NUL bytes
+	 *
+	 * The PostgreSQL translator uses this in place of multiValueSeparator. Use the splitMultiValue()
+	 * method to split a GROUP_CONCAT() value on either separator.
+	 *
+	 * @since 3.0.277
+	 *
+	 */
+	const multiValueSeparatorAlt = "\x1F,";
+
+	/**
 	 * For internal use to count the number of calls to getMatchQuery
 	 *
 	 * Used for creating unique table names to the same field in the same query
@@ -924,6 +935,24 @@ abstract class FieldtypeMulti extends Fieldtype {
 			); // QA
 		}		
 		return $query; 
+	}
+
+	/**
+	 * Split a multi-value string from GROUP_CONCAT() into an array of values
+	 *
+	 * Splits on multiValueSeparator, or on multiValueSeparatorAlt for databases that cannot return NUL
+	 * bytes (PostgreSQL). Returns the given value unchanged if it is not a string containing either.
+	 *
+	 * @param mixed $value
+	 * @return array|mixed
+	 * @since 3.0.277
+	 *
+	 */
+	public static function splitMultiValue($value) {
+		if(!is_string($value)) return $value;
+		if(strpos($value, self::multiValueSeparator) !== false) return explode(self::multiValueSeparator, $value);
+		if(strpos($value, self::multiValueSeparatorAlt) !== false) return explode(self::multiValueSeparatorAlt, $value);
+		return $value;
 	}
 
 	/**

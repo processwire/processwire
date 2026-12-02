@@ -316,9 +316,7 @@ class FieldtypeOptions extends FieldtypeMulti implements Module {
 			// already awake
 			$wakeupValue = $value;
 		} else if($value) {
-			if(is_string($value) && strpos($value, self::multiValueSeparator) !== false) {
-				$value = explode(self::multiValueSeparator, $value); 
-			}
+			$value = self::splitMultiValue($value);
 			$wakeupValue = $this->manager->getOptions($field, array('id' => $value));
 		} else {
 			$wakeupValue = $this->getBlankValue($page, $field); 

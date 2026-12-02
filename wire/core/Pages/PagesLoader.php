@@ -2242,9 +2242,7 @@ class PagesLoader extends Wire {
 				continue; // force to getBlankValue in loop below this
 			}
 			if($options['useFieldtypeMulti'] && $fieldtype instanceof FieldtypeMulti) { 
-				if(strpos($sleepValue, FieldtypeMulti::multiValueSeparator) !== false) {
-					$sleepValue = explode(FieldtypeMulti::multiValueSeparator, $sleepValue);
-				}
+				$sleepValue = FieldtypeMulti::splitMultiValue($sleepValue);
 			}
 			if($fieldtype instanceof FieldtypePage && $sleepValue && $options['loadPageRefs']) {
 				if(!is_array($sleepValue)) $sleepValue = [ $sleepValue ];

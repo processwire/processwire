@@ -623,12 +623,16 @@ class WireDatabasePgsqlTranslator {
 					$value .= $d;
 					$j++;
 				}
+				$token = ['str', ''];
 				if(strpos($value, "\0") !== false) {
-					// PostgreSQL text cannot contain NUL bytes: drop them (MySQL would store them)
+					// PostgreSQL text cannot contain NUL bytes: drop them (MySQL would store them), but keep a
+					// version with NUL replaced by "\x1F" for use as a GROUP_CONCAT() separator (see groupConcat)
+					$token[2] = "'" . str_replace(["'", "\0"], ["''", "\x1F"], $value) . "'";
 					$value = str_replace("\0", '', $value);
 				}
 				// with standard_conforming_strings (the default), only quotes need doubling
-				$tokens[] = ['str', "'" . str_replace("'", "''", $value) . "'"];
+				$token[1] = "'" . str_replace("'", "''", $value) . "'";
+				$tokens[] = $token;
 				$i = $j + 1;
 			} else if($c === '`') {
 				$j = strpos($sql, '`', $i + 1);
@@ -1750,7 +1754,13 @@ class WireDatabasePgsqlTranslator {
 		$separator = "','";
 		if($sepPos > -1) {
 			$y = $this->next($tokens, $sepPos + 1);
-			if($y > -1) $separator = $this->join([$tokens[$y]]);
+			if($y > -1 && isset($tokens[$y][2])) {
+				// separator contains a NUL byte, which PostgreSQL text cannot contain, so use "\x1F" in its place,
+				// i.e. FieldtypeMulti::multiValueSeparatorAlt in place of FieldtypeMulti::multiValueSeparator
+				$separator = $this->join([['str', $tokens[$y][2]]]);
+			} else if($y > -1) {
+				$separator = $this->join([$tokens[$y]]);
+			}
 		}
 		$order = '';
 		if($orderPos > -1) {

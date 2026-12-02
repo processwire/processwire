@@ -5,7 +5,7 @@
  *
  * Provides implementation for several Page value get() functions.
  *
- * ProcessWire 3.x, Copyright 2022 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  * @since 3.0.205
@@ -744,9 +744,7 @@ class PageValues extends Wire {
 			// as a result of an sql group_concat() function
 			if($field->type instanceof FieldtypeMulti && ($field->flags & Field::flagAutojoin)) {
 				foreach($value as $k => $v) {
-					if(is_string($v) && strpos($v, FieldtypeMulti::multiValueSeparator) !== false) {
-						$value[$k] = explode(FieldtypeMulti::multiValueSeparator, $v);
-					}
+					$value[$k] = FieldtypeMulti::splitMultiValue($v);
 				}
 			}
 

@@ -119,9 +119,10 @@ class WireTest_PageFinder extends WireTest {
 	}
 
 	/**
-	 * Joining multi-value fields with findJoin() or autojoin loads each field’s values correctly: with a
+	 * Joining multi-value fields with findJoin(), autojoin or preload() loads each field’s values correctly: with a
 	 * not-empty selector on the same field, with other multi-value fields joined, when a selector on the
-	 * same field matches only some of its values, and when a page has no value (processwire/processwire-issues#1951)
+	 * same field matches only some of its values, when a page has no value (processwire/processwire-issues#1951),
+	 * and on PostgreSQL, which cannot return the NUL byte in FieldtypeMulti::multiValueSeparator
 	 *
 	 */
 	protected function testJoinMultiValueFields() {
@@ -173,6 +174,7 @@ class WireTest_PageFinder extends WireTest {
 				$pages->uncacheAll();
 				$items = $pages->findJoin($sel, array($refsName, $optsName));
 				$this->check("multi-value field joined with another multi-value field $v", $aRefs, $items->get('name=pagefinder-test-a')->get($refsName)->implode(',', 'id'));
+				$this->check("multi-value options field joined with another multi-value field $v", '1,2', $items->get('name=pagefinder-test-a')->get($optsName)->implode(',', 'id'));
 				$this->check("page without options has none when joined $v", '', $items->get('name=pagefinder-test-b')->get($optsName)->implode(',', 'id'));
 				$this->check("page without refs or options has none when joined $v", '|', $items->get('name=pagefinder-test-c')->get($refsName)->implode(',', 'id') . '|' . $items->get('name=pagefinder-test-c')->get($optsName)->implode(',', 'id'));
 				$pages->uncacheAll();
@@ -185,7 +187,12 @@ class WireTest_PageFinder extends WireTest {
 			foreach(array($refs, $opts) as $field) $field->type->getLoadQueryAutojoin($field, $query);
 			$this->check('autojoin query has no NUL byte', false, strpos($query->getQuery(), "\0") !== false);
 			$row = $query->execute()->fetch(\PDO::FETCH_ASSOC);
-			$this->check('autojoined options are not multiplied by refs', '1,2', str_replace("\0", '', (string) $row[$optsName . '__data']));
+			$this->check('autojoined options are not multiplied by refs', '1,2', implode(',', (array) FieldtypeMulti::splitMultiValue($row[$optsName . '__data'])));
+			// preload() with useFieldtypeMulti
+			$pages->uncacheAll();
+			$item = $pages->get($p['a']->id);
+			$item->preload(array($refsName, $optsName), array('useFieldtypeMulti' => true));
+			$this->check('preload() of multi-value fields', "$aRefs|1,2", $item->get($refsName)->implode(',', 'id') . '|' . $item->get($optsName)->implode(',', 'id'));
 			// permanent autojoin
 			foreach(array($refs, $opts) as $field) {
 				$field->addFlag(Field::flagAutojoin);
@@ -193,7 +200,7 @@ class WireTest_PageFinder extends WireTest {
 			}
 			$pages->uncacheAll();
 			$items = $pages->getById(array($p['a']->id, $p['b']->id));
-			$this->check('autojoin field flag loads all values', $aRefs, $items->get('name=pagefinder-test-a')->get($refsName)->implode(',', 'id'));
+			$this->check('autojoin field flag loads all values', "$aRefs|1,2", $items->get('name=pagefinder-test-a')->get($refsName)->implode(',', 'id') . '|' . $items->get('name=pagefinder-test-a')->get($optsName)->implode(',', 'id'));
 			$this->check('autojoin field flag: page without options has none', '', $items->get('name=pagefinder-test-b')->get($optsName)->implode(',', 'id'));
 		} finally {
 			$config->PageFinder = $settings;
