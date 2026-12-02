@@ -13,6 +13,7 @@ class WireTest_InputfieldTinyMCE extends WireTest {
 		$this->testRenderAndProcess();
 		$this->testPurifyInput();
 		$this->testContentCssUrls();
+		$this->testDisabledProcessWirePlugins();
 		$this->testRenderReadyHook();
 		$this->testConfigInputfields();
 	}
@@ -188,6 +189,39 @@ class WireTest_InputfieldTinyMCE extends WireTest {
 	 * processwire/processwire-issues#1981
 	 * 
 	 */
+	protected function testDisabledProcessWirePlugins() {
+		$readSettings = function(InputfieldTinyMCE $f) {
+			$f->renderReady();
+			$js = $this->wire()->config->js('InputfieldTinyMCE');
+			$name = $f->getConfigName();
+			$named = isset($js['settings'][$name]) ? $js['settings'][$name] : [];
+			$data = json_decode($f->wrapAttr('data-settings'), true);
+			return array_merge($f->settings->getDefaults(), $named, $data);
+		};
+		foreach(['default', 'disabled_plugins_named'] as $configName) {
+			foreach([[], ['pwlink'], ['pwimage'], ['pwlink', 'pwimage']] as $enabled) {
+				$f = $this->newInputfield('disabled_plugins');
+				$f->hasPage = $this->wire()->pages->get(1);
+				$f->setConfigName($configName . ($configName === 'default' ? '' : count($enabled) . implode('', $enabled)));
+				$f->plugins = implode(' ', array_merge(['anchor', 'code', 'link', 'lists', 'table'], $enabled));
+				$settings = $readSettings($f);
+				foreach(['pwlink', 'pwimage'] as $plugin) {
+					$this->check("$configName external $plugin follows enabled plugins: $f->plugins", in_array($plugin, $enabled), isset($settings['external_plugins'][$plugin]));
+				}
+				$this->check('Disabling PW plugins does not enable the core image plugin', false, in_array('image', explode(' ', $settings['plugins'])));
+			}
+		}
+		$f = $this->newInputfield('custom_external_plugin');
+		$f->hasPage = $this->wire()->pages->get(1);
+		$f->plugins = 'code image link';
+		$f->extPlugins = ['/test-processwire/site/custom_editor_plugin.js'];
+		$f->menu = ['insert' => ['title' => 'Insert', 'items' => 'pwimage pwlink image link']];
+		$settings = $readSettings($f);
+		$this->check('Disabling PW plugins preserves unrelated external plugins', ['custom_editor_plugin'], array_keys($settings['external_plugins']));
+		$this->check('Explicit core image and link plugins are preserved', 'code image link', $settings['plugins']);
+		$this->check('Custom menu items are not replaced with other commands', 'pwimage pwlink image link', $settings['menu']['insert']['items']);
+	}
+
 	protected function testRenderReadyHook() {
 		$hookId = $this->wire()->addHookBefore('InputfieldTinyMCE::renderReadyHook', function(HookEvent $event) {
 			$f = $event->object;

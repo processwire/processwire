@@ -262,17 +262,13 @@ class InputfieldTinyMCESettings extends InputfieldTinyMCEClass {
 			$plugins = $this->inputfield->get('plugins');
 			if(empty($plugins) && !empty($defaults['plugins'])) $plugins = $defaults['plugins'];
 			if(!is_array($plugins)) $plugins = explode(' ', $plugins);
-			if(!in_array('pwlink', $plugins)) {
-				unset($settings['external_plugins']['pwlink']);
-				if(isset($settings['menu'])) {
-					$settings['menu']['insert']['items'] = str_replace('pwlink', 'link', $settings['menu']['insert']['items']);
+			foreach(['pwlink', 'pwimage'] as $name) {
+				if(in_array($name, $plugins)) continue;
+				// Override the inherited map too, otherwise TinyMCE still loads disabled plugins.
+				if(!isset($settings['external_plugins'])) {
+					$settings['external_plugins'] = isset($defaults['external_plugins']) ? $defaults['external_plugins'] : [];
 				}
-			}
-			if(!in_array('pwimage', $plugins)) {
-				unset($settings['external_plugins']['pwimage']);
-				if(isset($settings['menu'])) {
-					$settings['menu']['insert']['items'] = str_replace('pwimage', 'image', $settings['menu']['insert']['items']);
-				}
+				unset($settings['external_plugins'][$name]);
 			}
 			$settings['plugins'] = implode(' ', $plugins);
 			if($settings['plugins'] === $defaults['plugins']) unset($settings['plugins']);
