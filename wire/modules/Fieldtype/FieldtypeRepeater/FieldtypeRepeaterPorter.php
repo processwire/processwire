@@ -143,6 +143,15 @@ class FieldtypeRepeaterPorter extends Wire {
 				$a[$p->name] = $v;
 			}
 
+		} else if(!count($value)) {
+			// no items: export minimal structure, without the metadata that differs between exports, so
+			// that importing an empty value onto an empty value is recognized as no change (processwire/processwire-issues#1666)
+			$a = [
+				'type' => 'ProcessWire:PageArray',
+				'pages' => [],
+				'fields' => [],
+			];
+
 		} else {
 			// regular export
 			/** @var PagesExportImport $exporter */
@@ -176,7 +185,8 @@ class FieldtypeRepeaterPorter extends Wire {
 		}
 		
 		$fieldtype = $field->type; /** @var FieldtypeRepeater $fieldtype */
-		$repeaterParent = $fieldtype->getRepeaterPageParent($page, $field);
+		// do not create a repeater page parent when there are no items to import (processwire/processwire-issues#1666)
+		$repeaterParent = $fieldtype->getRepeaterPageParent($page, $field, !empty($value['pages']));
 		$repeaterTemplate = $fieldtype->_getRepeaterTemplate($field);
 		$repeaterPageClass = $fieldtype->getPageClass();
 		$repeaterPageArrayClass = $fieldtype->getPageArrayClass();

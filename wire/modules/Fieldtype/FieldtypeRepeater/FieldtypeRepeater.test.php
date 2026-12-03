@@ -21,6 +21,10 @@ class WireTest_FieldtypeRepeater extends WireTest {
 		$template = WireTests::templateName;
 		$subTextField = $fields->get($this->subFieldName);
 
+		// run before any test deletes a page, which prevents repeater page parents from being created until
+		// a new repeater item is requested (FieldtypeRepeater::deletePageField property)
+		$this->testImportEmpty($fields->get($name));
+
 		$page->of(false);
 		foreach($page->get($name) as $item) {
 			$page->get($name)->remove($item);
@@ -472,6 +476,52 @@ class WireTest_FieldtypeRepeater extends WireTest {
 			$this->check('import does not create duplicate repeater items', 2, $pages->count("parent=$parent, include=all"));
 		} finally {
 			$pages->delete($owner, true);
+		}
+	}
+
+	/**
+	 * Export of an empty repeater is minimal, and import of an empty repeater does not create a page parent
+	 *
+	 * processwire/processwire-issues#1666
+	 *
+	 */
+	protected function testImportEmpty(Field $field) {
+		$pages = $this->wire()->pages;
+		$lazyParents = $field->get('lazyParents');
+		$field->set('lazyParents', 1); // in memory only
+		$parentsAdded = [];
+		$hookId = $pages->addHookAfter('added', function(HookEvent $e) use(&$parentsAdded) {
+			$p = $e->arguments(0); /** @var Page $p */
+			if(strpos($p->name, FieldtypeRepeater::repeaterPageNamePrefix) === 0) $parentsAdded[] = $p->path;
+		});
+		$owner = null;
+		try {
+			$owner = $pages->add($this->getTestTemplate(), $this->getTestPage(), [
+				'name' => uniqid('repeater-import-empty-'), 'title' => 'Repeater import empty fixture',
+			]);
+			$owner->of(false);
+
+			$importer = $this->wire(new PagesExportImport());
+			$a = $importer->pagesToArray($pages->find("id=$owner->id, include=all"));
+			$data = $a['pages'][0];
+			$expected = ['type' => 'ProcessWire:PageArray', 'pages' => [], 'fields' => []];
+			$this->check('empty repeater exports minimal structure', $expected, $data['data'][$field->name]);
+
+			// as exported by an earlier version or another installation
+			$data['data'][$field->name] = array_merge($expected, [
+				'created' => '2000-01-01 00:00:00',
+				'host' => 'other.example.com',
+			]);
+			$data['_importToID'] = $owner->id;
+			$importer->arrayToPage($data, ['fieldNames' => [$field->name]]);
+
+			$this->check('import of empty repeater does not create page parent', [], $parentsAdded);
+			$owner = $pages->getFresh($owner->id);
+			$this->check('import of empty repeater leaves value empty', 0, $owner->get($field->name)->count());
+		} finally {
+			$pages->removeHook($hookId);
+			$field->set('lazyParents', $lazyParents);
+			if($owner && $owner->id) $pages->delete($owner, true);
 		}
 	}
 
