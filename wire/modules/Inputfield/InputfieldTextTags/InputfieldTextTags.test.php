@@ -14,6 +14,7 @@ class WireTest_InputfieldTextTags extends WireTest {
 		$this->testProcessInput();
 		$this->testRender();
 		$this->testTagsArrayHelper();
+		$this->testRenderReadyDuplicateLabels();
 	}
 
 	protected function newInputfield($name = 'test_tags') {
@@ -158,6 +159,24 @@ class WireTest_InputfieldTextTags extends WireTest {
 
 		$this->check('tagsArray() maps known labels and unknown tags', array('foo' => 'Foo', 'baz' => 'baz'), InputfieldTextTags::tagsArray($field, 'foo baz'));
 		$this->check('tagsArray() null returns all configured tags', array('foo' => 'Foo', 'bar' => 'Bar'), InputfieldTextTags::tagsArray($field));
+	}
+
+	protected function testRenderReadyDuplicateLabels() {
+		// processwire/processwire-issues#1736
+		$config = $this->wire()->config;
+		$field = $this->wire(new Field());
+		$field->name = 'wire_test_tags_dupes';
+		$f = $this->newInputfield('wire_test_tags_dupes');
+		$f->hasField = $field;
+		$f->addOption(1001, 'Cat');
+		$f->addOption(1002, 'Cat');
+		$f->addOption(1003, 'Dog');
+		$cfgName = 'InputfieldTextTags_wire_test_tags_dupes__tags';
+		$config->js($cfgName, array());
+		$f->renderReady();
+		$tags = $config->js($cfgName);
+		$this->check('renderReady keeps options having the same label', array('_1001' => 'Cat', '_1002' => 'Cat', '_1003' => 'Dog'), $tags);
+		$config->js($cfgName, array());
 	}
 }
 

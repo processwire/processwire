@@ -534,7 +534,7 @@ class InputfieldTextTags extends Inputfield implements
 			$config = $this->wire()->config;
 			$cfgName = $this->getJsCfgName();
 			$data = $config->$cfgName ? $config->$cfgName : array();
-			$data = array_unique(array_merge($data, $tags));
+			$data = array_merge($data, $tags); // tags are non-numeric string keys and labels may repeat (processwire/processwire-issues#1736)
 			$config->js($cfgName, $data);
 		}
 
