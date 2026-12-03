@@ -4990,6 +4990,31 @@ body .pw-panel-container .pw-panel-button.ui-button i.fa:has(+ span) {
 	font-size: 30px;
 }
 
+/* panel tabs with data-tab-text use the same close button as other tabs since the text is hidden */
+body .pw-panel-container.pw-panel-left .pw-panel-button.ui-button.pw-panel-button-text {
+	right: -31px !important;
+	transform: none;
+	border-radius: 0 5px 5px 0 !important;
+}
+
+body .pw-panel-container.pw-panel-left .pw-panel-button.ui-button.pw-panel-button-text i.fa {
+	transform: none;
+	margin-right: 0;
+}
+
+body .pw-panel-container.pw-panel-left .pw-panel-button.ui-button.pw-panel-button-text small.ui-button-text:not(:has(i))::before {
+	/* text-only tab has no icon, so draw the close button as the icon version does */
+	content: "\00D7";
+	display: block;
+	width: 20px;
+	translate: -3px 0;
+	text-align: center;
+	font-family: var(--fa-style-family, "Font Awesome 6 Free");
+	font-weight: var(--fa-style, 900);
+	font-size: 30px;
+	line-height: 30px;
+}
+
 body .pw-panel-container .pw-panel-button.ui-button {
 	translate: -3px 0;
 }
