@@ -203,6 +203,7 @@ class WireTest_FieldtypePage extends WireTest {
 		$this->testTrashPageRefsChunkBoundary();
 		$this->testOrOfNames();
 		$this->testSetValueTypes();
+		$this->testDerefAsPageContext();
 	}
 
 	/**
@@ -456,6 +457,58 @@ class WireTest_FieldtypePage extends WireTest {
 			}
 			$field->trashPageRefs = $setting;
 			$field->save();
+		}
+	}
+
+	/**
+	 * A derefAsPage override in template context applies to blank, set, save and load
+	 * (processwire/processwire-issues#1798)
+	 *
+	 */
+	protected function testDerefAsPageContext() {
+		$pages = $this->wire()->pages;
+		$fields = $this->wire()->fields;
+		$refPage = $pages->get(1);
+		$fieldgroup = $this->getTestPage()->template->fieldgroup;
+
+		$setContext = function($name, $derefAsPage) use($fields, $fieldgroup) {
+			$field = $fieldgroup->getFieldContext($fields->get($name));
+			$field->set('derefAsPage', $derefAsPage);
+			$fields->saveFieldgroupContext($field, $fieldgroup);
+		};
+
+		$tests = array(
+			// field name => [ base derefAsPage, context derefAsPage ]
+			$this->fieldName => array(FieldtypePage::derefAsPageArray, FieldtypePage::derefAsPageOrNullPage),
+			$this->fieldNameOrNull => array(FieldtypePage::derefAsPageOrNullPage, FieldtypePage::derefAsPageArray),
+		);
+
+		foreach($tests as $name => $settings) {
+			list($base, $context) = $settings;
+			$setContext($name, $context);
+			try {
+				$page = $pages->getFresh($this->getTestPage()->id);
+				$page->of(false);
+				$page->set($name, null);
+				$blank = $page->get($name);
+				$blankType = $blank instanceof PageArray && !$blank->count() ? 'PageArray' : get_class($blank);
+				$set = $page->set($name, $refPage)->get($name);
+				$page->save($name);
+				$loaded = $pages->getFresh($page->id)->get($name);
+				if($context == FieldtypePage::derefAsPageArray) {
+					$this->check("context derefAsPage=$context: blank value is PageArray", 'PageArray', $blankType);
+					$this->check("context derefAsPage=$context: set value is PageArray", true, $set instanceof PageArray && $set->has($refPage));
+					$this->check("context derefAsPage=$context: loaded value is PageArray", true, $loaded instanceof PageArray && $loaded->has($refPage));
+				} else {
+					$this->check("context derefAsPage=$context: blank value is NullPage", 'ProcessWire\\NullPage', $blankType);
+					$this->check("context derefAsPage=$context: set value is Page", $refPage->id, $set instanceof Page ? $set->id : null);
+					$this->check("context derefAsPage=$context: loaded value is Page", $refPage->id, $loaded instanceof Page ? $loaded->id : null);
+				}
+				$page->set($name, null);
+				$page->save($name);
+			} finally {
+				$setContext($name, $base);
+			}
 		}
 	}
 

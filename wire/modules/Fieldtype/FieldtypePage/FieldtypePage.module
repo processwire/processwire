@@ -680,6 +680,26 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 
 
 	/**
+	 * Get the derefAsPage setting for given field on given page, accounting for template context
+	 *
+	 * This is consistent with wakeupValue() and sleepValue(), which use the field in context.
+	 *
+	 * @param Page $page
+	 * @param Field $field
+	 * @return int
+	 *
+	 */
+	protected function getDerefAsPage(Page $page, Field $field) {
+		$derefAsPage = (int) $field->get('derefAsPage');
+		if($field->get('_contextFieldgroup')) return $derefAsPage; // field already in context
+		$template = $page->template;
+		if(!$template) return $derefAsPage;
+		$context = $template->fieldgroup->getFieldContextArray($field->id);
+		if(isset($context['derefAsPage'])) $derefAsPage = (int) $context['derefAsPage'];
+		return $derefAsPage;
+	}
+
+	/**
 	 * Return either a blank Page or a blank PageArray or boolean false (depending on derefAsPage setting)
 	 * 
 	 * @param Page $page
@@ -689,7 +709,7 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 	 */
 	public function getBlankValue(Page $page, Field $field) {
 		
-		$derefAsPage = $field->get('derefAsPage');
+		$derefAsPage = $this->getDerefAsPage($page, $field);
 
 		if($derefAsPage == FieldtypePage::derefAsPageOrFalse) {
 			// single page possible blank values
@@ -816,7 +836,7 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 	 *
 	 */
 	public function sanitizeValue(Page $page, Field $field, $value) {
-		if($field->get('derefAsPage') > 0) {
+		if($this->getDerefAsPage($page, $field) > 0) {
 			// Page
 			$value = $this->sanitizeValuePage($page, $field, $value); 
 		} else {
