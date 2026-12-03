@@ -117,6 +117,21 @@ class WireTest_WireMailTools extends WireTest {
 		$m->attachment(null);
 		$this->check('attachment(null) clears attachments', array(), $m->attachments);
 
+		// non-ASCII attachment filenames are MIME encoded (processwire/processwire-issues#1681)
+		$renderAttachments = new \ReflectionMethod($m, 'renderMailAttachments');
+		$renderAttachments->setAccessible(true);
+		$m->attachment($this->attachmentFile, 'Plain-Name.txt');
+		$out = $renderAttachments->invoke($m);
+		$this->check('ASCII attachment filename is not encoded', 'filename="Plain-Name.txt"', $out, '*=');
+		$m->attachment(null);
+		$m->attachment($this->attachmentFile, 'Вложение.txt');
+		$out = $renderAttachments->invoke($m);
+		$this->check('non-ASCII attachment filename is not sent raw', false, strpos($out, 'Вложение') !== false);
+		$this->check('non-ASCII attachment filename is encoded', 'filename="=?', $out, '*=');
+		$this->check('non-ASCII attachment name is encoded', 'octet-stream; name="=?', $out, '*=');
+		$this->check('non-ASCII attachment filename decodes', 'Вложение.txt', preg_match('/filename="([^"]+)"/', $out, $matches) ? mb_decode_mimeheader($matches[1]) : '');
+		$m->attachment(null);
+
 		// ===== SENDING WITHOUT REAL MAIL DELIVERY =====
 
 		$this->clearSends();

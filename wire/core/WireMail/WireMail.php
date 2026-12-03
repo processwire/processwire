@@ -776,6 +776,9 @@ class WireMail extends WireData implements WireMailInterface {
 	
 			if(stripos($content, $boundary) !== false) continue;
 			
+			// encode non-ASCII filenames (processwire/processwire-issues#1681)
+			if(preg_match('/[^\x20-\x7E]/', $filename)) $filename = $this->encodeMimeHeader($filename);
+
 			$body .=
 				"--$boundary\r\n" .
 				"Content-Type: application/octet-stream; name=\"$filename\"\r\n" .
