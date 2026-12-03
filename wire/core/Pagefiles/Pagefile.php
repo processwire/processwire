@@ -758,7 +758,8 @@ class Pagefile extends WireData implements WireArrayItem {
 		}
 		
 		if($value === null) {
-			$value = $fieldtype->getBlankValue($page, $field);
+			// no stored value, so use default value as Page does (processwire/processwire-issues#1940)
+			$value = $fieldtype->getDefaultValue($page, $field);
 			$value = $fieldtype->sanitizeValue($page, $field, $value);
 			$this->fieldValues[$name] = $value;
 		}

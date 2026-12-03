@@ -22,6 +22,101 @@ class WireTest_InputfieldFile extends WireTest {
 		$this->testMaxFilesize();
 		$this->testConfigInputfields();
 		$this->testCustomFieldDependencies();
+		$this->testCustomFieldCheckbox();
+	}
+
+	/**
+	 * Custom checkbox fields for files use the Fieldtype default when no value is saved, and are
+	 * unchecked when the saved value is 0 even if checked by default (processwire/processwire-issues#1940)
+	 *
+	 */
+	protected function testCustomFieldCheckbox() {
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$fieldgroups = $this->wire()->fieldgroups;
+		$prefix = WireTests::fieldPrefix . 'ifc_';
+		$fileName = "{$prefix}files";
+		$checkboxName = "{$prefix}checkbox";
+		$page = $this->getTestPage();
+		$fieldtypeFile = null;
+		$allowFieldtypes = array();
+		$cleanup = function() use($fields, $templates, $fieldgroups, $page, $fileName, $checkboxName) {
+			$template = $templates->get("field-$fileName");
+			if($template) {
+				$fieldgroup = $template->fieldgroup;
+				$templates->delete($template);
+				if($fieldgroup) $fieldgroups->delete($fieldgroup);
+			}
+			$field = $fields->get($fileName);
+			if($field) {
+				if($page->template->fieldgroup->hasField($field)) {
+					$page->of(false);
+					$value = $page->get($fileName);
+					if($value instanceof Pagefiles && $value->count()) {
+						$value->deleteAll();
+						$page->save($fileName);
+					}
+					$page->template->fieldgroup->remove($field);
+					$page->template->fieldgroup->save();
+				}
+				$fields->delete($field);
+			}
+			$field = $fields->get($checkboxName);
+			if($field) {
+				$field->type = $this->wire()->fieldtypes->get('FieldtypeCheckbox');
+				$fields->delete($field);
+			}
+		};
+		$cleanup();
+		try {
+			$checkbox = $fields->new('FieldtypeCheckbox', $checkboxName);
+			$checkbox->save();
+			$field = new FileField();
+			$field->name = $fileName;
+			$field->type = $this->wire()->modules->get('FieldtypeFile');
+			$field->extensions = 'pdf';
+			$field->maxFiles = 0;
+			$field->save();
+			$template = $templates->new("field-$fileName");
+			$template->fieldgroup->add($checkboxName);
+			$template->fieldgroup->save();
+			$page->template->fieldgroup->add($field);
+			$page->template->fieldgroup->save();
+			$page = $this->wire()->pages->getFresh($page->id);
+			$page->of(false);
+			$page->get($fileName)->add($this->fixtureFile());
+			$page->save($fileName);
+			// checkbox Fieldtype that is checked by default (in memory only, not saved)
+			$checkbox->type = $this->wire(new FieldtypeCheckboxWireTestDefault());
+			$fieldtypeFile = $fields->get($fileName)->type;
+			$allowFieldtypes = $fieldtypeFile->get('allowFieldtypes');
+			$fieldtypeFile->set('allowFieldtypes', array_merge($allowFieldtypes, array('CheckboxWireTestDefault')));
+			$isChecked = function($value) use($page, $fileName, $checkboxName) {
+				$page = $this->wire()->pages->getFresh($page->id);
+				$page->of(false);
+				$pagefile = $page->get($fileName)->first();
+				if($value !== null) {
+					$pagefile->setFieldValue($checkboxName, $value, true);
+					$page->trackChange($fileName);
+					$page->save($fileName);
+					$page = $this->wire()->pages->getFresh($page->id);
+					$page->of(false);
+					$pagefile = $page->get($fileName)->first();
+				}
+				$f = $page->getInputfield($fileName);
+				$f->noLang = 1;
+				foreach($f->getItemInputfields($pagefile)->getAll() as $inputfield) {
+					if($inputfield instanceof InputfieldCheckbox) return $inputfield->checked();
+				}
+				return null;
+			};
+			$this->check('checkbox with no saved value keeps default checked state', true, $isChecked(null));
+			$this->check('checkbox with saved value 1 is checked', true, $isChecked(1));
+			$this->check('checkbox with saved value 0 is not checked when checked by default', false, $isChecked(0));
+		} finally {
+			if($fieldtypeFile) $fieldtypeFile->set('allowFieldtypes', $allowFieldtypes);
+			$cleanup();
+		}
 	}
 
 	/**
@@ -322,5 +417,15 @@ class WireTest_InputfieldFile extends WireTest {
 
 		$this->check('getConfigInputfields returns wrapper', true, $config instanceof InputfieldWrapper);
 		$this->check('config contains uploads fieldset', true, $config->getChildByName('_file_uploads') instanceof InputfieldFieldset);
+	}
+}
+
+/**
+ * Checkbox Fieldtype that is checked by default, for testing (processwire/processwire-issues#1940)
+ *
+ */
+class FieldtypeCheckboxWireTestDefault extends FieldtypeCheckbox {
+	public function getDefaultValue(Page $page, Field $field) {
+		return 1;
 	}
 }
