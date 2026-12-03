@@ -44,6 +44,14 @@ class SelectableOptionManager extends Wire {
 	 * 
 	 */
 	protected $removedOptionIDs = array();
+
+	/**
+	 * Index names in the options table, indexed by name (populated on demand by hasFulltextIndex)
+	 *
+	 * @var array|null
+	 *
+	 */
+	protected $indexNames = null;
 	
 	public function wired() {
 		if($this->wire()->modules->isInstalled('LanguageSupportFields')) {
@@ -258,8 +266,11 @@ class SelectableOptionManager extends Wire {
 	 *
 	 */
 	protected function hasFulltextIndex($col) {
-		$database = $this->wire()->database;
-		return (bool) $database->indexExists(self::optionsTable, $col . '_ft');
+		if($this->indexNames === null) {
+			// cached since this is called for every options query, and indexes only change in updateLanguages()
+			$this->indexNames = array_flip($this->wire()->database->getIndexes(self::optionsTable));
+		}
+		return isset($this->indexNames[$col . '_ft']);
 	}
 
 	/**
@@ -861,6 +872,7 @@ class SelectableOptionManager extends Wire {
 
 		$database = $this->wire()->database;
 		$indexLimitHit = false;
+		$this->indexNames = null; // reset cache used by hasFulltextIndex()
 
 		foreach($sqls as $sql) {
 			try {

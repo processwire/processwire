@@ -208,6 +208,11 @@ class WireTest_FieldtypeOptions extends WireTest {
 		$template = WireTests::templateName;
 		$table = SelectableOptionManager::optionsTable;
 
+		// reset the manager's cached index names, since this test changes indexes directly
+		$indexNames = new \ReflectionProperty(SelectableOptionManager::class, 'indexNames');
+		$indexNames->setAccessible(true);
+		$manager = $field->type->get('manager');
+
 		$page->set($name, 'Green');
 		$page->save($name);
 
@@ -231,6 +236,7 @@ class WireTest_FieldtypeOptions extends WireTest {
 		// simulate a table that reached the max indexes limit: without the title
 		// fulltext index, the same selectors must still match via LIKE fallback
 		$database->exec("DROP INDEX title_ft ON $table");
+		$indexNames->setValue($manager, null);
 
 		try {
 			foreach($selectors as $selector) {
@@ -242,6 +248,7 @@ class WireTest_FieldtypeOptions extends WireTest {
 			}
 		} finally {
 			$database->exec("CREATE FULLTEXT INDEX title_ft ON $table(title)");
+			$indexNames->setValue($manager, null);
 		}
 
 		if(!$database->indexExists($table, 'title_ft')) {

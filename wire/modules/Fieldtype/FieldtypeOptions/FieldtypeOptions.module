@@ -16,7 +16,7 @@ class FieldtypeOptions extends FieldtypeMulti implements Module {
 		return array(
 			'title' => __('Select Options', __FILE__),
 			'summary' => __('Field that stores single and multi select options.', __FILE__),
-			'version' => 3,
+			'version' => 2,
 		);
 	}
 
