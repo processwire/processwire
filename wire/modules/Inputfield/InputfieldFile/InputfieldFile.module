@@ -784,6 +784,7 @@ class InputfieldFile extends Inputfield implements InputfieldItemList, Inputfiel
 		
 		$this->addClass('InputfieldNoFocus', 'wrapClass');
 		if(!$renderValueMode) $this->addClass('InputfieldHasUpload', 'wrapClass');
+		if($this->noAjax) $this->addClass('InputfieldFileNoAjax', 'wrapClass'); // tells JS to skip ajax upload init
 		
 		if($this->useTags) {
 			$jQueryUI = $this->wire()->modules->get('JqueryUI'); /** @var JqueryUI $jQueryUI */

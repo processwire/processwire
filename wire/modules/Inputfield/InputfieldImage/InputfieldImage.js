@@ -1584,11 +1584,13 @@ function InputfieldImage($) {
 	/**
 	 * Initialize non-HTML5 uploads
 	 *
+	 * @param bool noAjaxOnly Initialize only Inputfields with noAjax option, and leave others to initUploadHTML5()
+	 *
 	 */
-	function initUploadOldSchool() {
-		$("body").addClass("ie-no-drop");
+	function initUploadOldSchool(noAjaxOnly) {
+		if(!noAjaxOnly) $("body").addClass("ie-no-drop");
 
-		$(".InputfieldImage.InputfieldFileMultiple").each(function() {
+		$(".InputfieldImage.InputfieldFileMultiple" + (noAjaxOnly ? ".InputfieldFileNoAjax" : "")).each(function() {
 			var $field = $(this),
 				maxFiles = parseInt($field.find(".InputfieldFileMaxFiles").val()),
 				$list = $field.find('.gridImages'),
@@ -1645,6 +1647,7 @@ function InputfieldImage($) {
 			var $this = $(this);
 			var $content = $this.closest('.InputfieldContent');
 			if($this.hasClass('InputfieldImageInitUpload')) return;
+			if($content.closest('.Inputfield').hasClass('InputfieldFileNoAjax')) return; // uses initUploadOldSchool
 			initHTML5Item($content, i);
 			$this.addClass('InputfieldImageInitUpload');
 		}); 
@@ -2362,8 +2365,9 @@ function InputfieldImage($) {
 		// Initialize Upload 
 		if(useAjaxUpload()) {
 			initUploadHTML5('');
+			initUploadOldSchool(true); // for Inputfields with noAjax option
 		} else {
-			initUploadOldSchool();
+			initUploadOldSchool(false);
 		}
 		
 		$(document).on('reloaded', '.InputfieldImage', function() {

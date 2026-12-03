@@ -88,8 +88,14 @@ $(document).ready(function() {
 		});
 	}
 
-	function InitOldSchool() {
-		$("body").addClass("ie-no-drop"); // ??
+	/**
+	 * Initialize non-ajax uploads
+	 *
+	 * @param bool noAjaxOnly Initialize only Inputfields with noAjax option, and leave others to InitHTML5()
+	 *
+	 */
+	function InitOldSchool(noAjaxOnly) {
+		if(!noAjaxOnly) $("body").addClass("ie-no-drop"); // ??
 
 		/**
 		 * Update the file selection label of given InputMask to match its file input
@@ -125,7 +131,9 @@ $(document).ready(function() {
 			$mask.removeClass('ui-state-active');
 		}
 
-		$(document).on('change', '.InputfieldFileUpload input[type=file]', function() {
+		var selector = (noAjaxOnly ? '.InputfieldFileNoAjax ' : '') + '.InputfieldFileUpload input[type=file]';
+
+		$(document).on('change', selector, function() {
 		
 			var $t = $(this);
 			var $mask = $t.closest(".InputMask");
@@ -205,6 +213,7 @@ $(document).ready(function() {
 		}
 		$target.closest('.InputfieldContent').each(function (i) {
 			if($(this).hasClass('InputfieldFileInit')) return;
+			if($(this).closest('.Inputfield').hasClass('InputfieldFileNoAjax')) return; // uses InitOldSchool
 			initHTML5Item($(this), i);
 			$(this).addClass('InputfieldFileInit');
 		});
@@ -607,9 +616,10 @@ $(document).ready(function() {
 	if (window.File && window.FileList && window.FileReader 
 		&& ($("#PageIDIndicator").length > 0 || $('.InputfieldAllowAjaxUpload').length > 0)) {  
 		InitHTML5('');  
+		InitOldSchool(true); // for Inputfields with noAjax option
 		allowAjax = true;
 	} else {
-		InitOldSchool();
+		InitOldSchool(false);
 	}
 
 	var minContainerWidth = 767; // ...or when the container width is this or smaller
