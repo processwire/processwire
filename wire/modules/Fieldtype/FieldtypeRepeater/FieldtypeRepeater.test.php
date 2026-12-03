@@ -266,6 +266,8 @@ class WireTest_FieldtypeRepeater extends WireTest {
 			$page->save($name);
 		}
 
+		$this->testNonAjaxItemSorts();
+
 		// verify item inputfields are built from unformatted values even after something
 		// got a formatted value of the repeater field first (issue #2343)
 		$loading = $field->repeaterLoading;
@@ -313,6 +315,45 @@ class WireTest_FieldtypeRepeater extends WireTest {
 			$page->of(false);
 			foreach($page->get($name) as $item) $page->get($name)->remove($item);
 			$page->save($name);
+		}
+	}
+
+	/**
+	 * Non-AJAX additions must use the same zero-based positions as the rendered form (#1845).
+	 */
+	protected function testNonAjaxItemSorts() {
+		$pages = $this->wire()->pages;
+		$parent = $this->getTestPage();
+		$field = clone $this->wire()->fields->get($this->fieldName);
+		$field->repeaterLoading = FieldtypeRepeater::loadingOff;
+		$field->repeaterMinItems = 0;
+		foreach([0, 2] as $existingCount) {
+			$page = $pages->new(['parent' => $parent, 'template' => $parent->template, 'name' => 'wire-test-repeater-sort-' . uniqid()]);
+			try {
+				$page->of(false);
+				for($n = 0; $n < $existingCount; $n++) {
+					$item = $page->get($this->fieldName)->getNewItem();
+					$item->set($this->subFieldName, "Existing $n");
+					$item->status = Page::statusOn;
+					$item->sort = $n;
+					$item->save();
+				}
+				$page->save($this->fieldName);
+				$page = $pages->getFresh($page->id);
+				$page->of(false);
+				$data = ["_{$this->fieldName}_add_items" => 2];
+				foreach($page->get($this->fieldName) as $item) {
+					$data["sort_repeater$item->id"] = $item->sort;
+					$data["publish_repeater$item->id"] = 1;
+					$data["loaded_repeater$item->id"] = 1;
+					$data["{$this->subFieldName}_repeater$item->id"] = $item->get($this->subFieldName);
+				}
+				$input = new WireInputData($data);
+				$field->getInputfield($page)->processInput($input);
+				$this->check("Non-AJAX additions after $existingCount items have zero-based sorts", range(0, $existingCount + 1), $page->get($this->fieldName)->explode('sort'));
+			} finally {
+				$pages->delete($page, true);
+			}
 		}
 	}
 
