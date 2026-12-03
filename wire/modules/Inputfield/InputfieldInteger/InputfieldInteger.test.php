@@ -17,6 +17,7 @@ class WireTest_InputfieldInteger extends WireTest {
 		$this->testEmptyVsZero();
 		$this->testInputTypeAndRender();
 		$this->testInitialValues();
+		$this->testBlankToEmptyValueChange();
 	}
 
 	public function finish() {
@@ -141,5 +142,43 @@ class WireTest_InputfieldInteger extends WireTest {
 		$f->val(3);
 		$f->initValue = 7;
 		$this->check('existing value wins over initValue', 'value="3"', $f->render(), '*=');
+	}
+
+	protected function testBlankToEmptyValueChange() {
+		$modules = $this->wire()->modules;
+		$fieldtype = $modules->get('FieldtypeInteger');
+
+		$process = function($zeroNotEmpty, $posted, $withField = true) use($fieldtype) {
+			$f = $this->newInputfield();
+			if($withField) {
+				$field = $this->wire(new Field());
+				$field->type = $fieldtype;
+				$field->name = 'quantity';
+				$field->set('zeroNotEmpty', $zeroNotEmpty);
+				$field->set('defaultValue', 0);
+				$f->hasField = $field;
+				$f->hasFieldtype = $fieldtype;
+			}
+			$f->val('');
+			$f->resetTrackChanges(true);
+			$data = array('quantity' => $posted);
+			$f->processInput(new WireInputData($data));
+			return $f;
+		};
+
+		// processwire/processwire-issues#1837
+		$f = $process(0, '0');
+		$this->check('blank to 0 is not a change when 0 and blank are the same', false, $f->isChanged());
+		$this->check('blank to 0 still passes required check', false, $f->isEmpty());
+
+		$f = $process(1, '0');
+		$this->check('blank to 0 is a change when 0 and blank are different', true, $f->isChanged());
+		$this->check('blank to 0 value when 0 and blank are different', 0, $f->val());
+
+		$f = $process(0, '5');
+		$this->check('blank to non-zero is a change', true, $f->isChanged());
+
+		$f = $process(0, '0', false);
+		$this->check('blank to 0 is a change without a Fieldtype', true, $f->isChanged());
 	}
 }

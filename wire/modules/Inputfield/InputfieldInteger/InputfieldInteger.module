@@ -88,6 +88,29 @@ class InputfieldInteger extends Inputfield {
 	}
 
 	/**
+	 * Process input
+	 *
+	 * @param WireInputData $input
+	 * @return $this
+	 *
+	 */
+	public function ___processInput(WireInputData $input) {
+		$previousValue = $this->val();
+		parent::___processInput($input);
+		if($previousValue === '' && $this->isChanged('value')) {
+			$field = $this->hasField;
+			$fieldtype = $this->hasFieldtype;
+			$value = $this->val();
+			if($field instanceof Field && $fieldtype instanceof Fieldtype && $fieldtype->isEmptyValue($field, $value)) {
+				// blank to 0 is not a change when the field does not distinguish 0 from blank,
+				// such as 0 rendered from defaultValue (processwire/processwire-issues#1837)
+				$this->untrackChange('value');
+			}
+		}
+		return $this;
+	}
+
+	/**
 	 * Sanitize value
 	 * 
 	 * @param string|int|float $value
