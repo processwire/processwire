@@ -1280,6 +1280,31 @@ function InputfieldRepeater($) {
 	}
 
 	/**
+	 * Make a header control (icon) focusable and announced as a button (processwire/processwire-issues#1480)
+	 *
+	 * @param $control
+	 *
+	 */
+	function initControlButton($control) {
+		$control.attr({ tabindex: '0', role: 'button' });
+		var title = $control.attr('title');
+		if(typeof title !== 'undefined' && title.length) $control.attr('aria-label', title);
+	}
+
+	/**
+	 * Keydown on a header control button: Enter or Space operates it like a click (processwire/processwire-issues#1480)
+	 *
+	 * @param e
+	 *
+	 */
+	function eventControlKeydown(e) {
+		if(e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault();
+		e.stopPropagation();
+		$(this).trigger('click');
+	}
+
+	/**
 	 * Initialize the .InputfieldHeader for .InputfieldRepeaterItem elements
 	 * 
 	 * @param $headers The .InputfieldHeader elements
@@ -1308,6 +1333,11 @@ function InputfieldRepeater($) {
 			$insertAfter.attr('title', cfg.labels.insertAfter);
 		}
 		
+		// make header controls reachable and operable by keyboard (processwire/processwire-issues#1480)
+		$.each([ $toggle, $delete, $clone, $insertBefore, $insertAfter ], function(n, $control) {
+			initControlButton($control);
+		});
+
 		if(allowSettings) {
 			$inputfieldRepeater.find('.InputfieldRepeaterSettings').hide();
 		}
@@ -1334,6 +1364,7 @@ function InputfieldRepeater($) {
 				var $collapseControl = $t.find('.toggle-icon');
 				var $insertBeforeControl = $insertBefore.clone(true);
 				var $insertAfterControl = $insertAfter.clone(true);
+				initControlButton($collapseControl);
 				$controls.prepend($collapseControl);
 				$controls.prepend($insertBeforeControl);
 				$controls.prepend($insertAfterControl);
@@ -1341,6 +1372,7 @@ function InputfieldRepeater($) {
 				if($closestRepeater.hasClass('InputfieldRepeaterHasSettings')) { // intentionally not using allowSettings var
 					var $settingsToggle = $("<i class='fa fa-gear InputfieldRepeaterSettingsToggle ui-priority-secondary'></i>")
 						.attr('title', cfg.labels.settings); 
+					initControlButton($settingsToggle);
 					$controls.prepend($settingsToggle);
 				}
 				if(allowClone || !$closestRepeater.hasClass('InputfieldRepeaterNoAjaxAdd')) {
@@ -1684,6 +1716,7 @@ function InputfieldRepeater($) {
 			.on('openReady', '.InputfieldRepeaterItem', eventItemOpenReady)
 			.on('click', '.InputfieldRepeaterInsertBefore', eventInsertBeforeClick)
 			.on('click', '.InputfieldRepeaterInsertAfter', eventInsertAfterClick)
+			.on('keydown', '.InputfieldRepeaterItemControls > [role=button]', eventControlKeydown)
 			.on('mouseover', '.InputfieldRepeaterInsertBefore', eventInsertMouseover)
 			.on('mouseover', '.InputfieldRepeaterInsertAfter', eventInsertMouseover)
 			.on('mouseout', '.InputfieldRepeaterInsertBefore', eventInsertMouseout)

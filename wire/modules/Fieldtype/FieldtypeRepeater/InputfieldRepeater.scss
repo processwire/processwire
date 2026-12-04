@@ -63,6 +63,11 @@
 					&:hover {
 						opacity: 0.8;
 					}
+					&:focus-visible {
+						// keyboard focus indicator (processwire/processwire-issues#1480)
+						outline: 1px dotted;
+						outline-offset: 2px;
+					}
 				}
 				.InputfieldRepeaterTrash {
 					padding-right: 3px;
@@ -87,7 +92,8 @@
 				}
 			}
 			
-			&:hover .InputfieldRepeaterItemControls {
+			&:hover .InputfieldRepeaterItemControls,
+			&:focus-within .InputfieldRepeaterItemControls {
 				opacity: 1.0;
 				transition: opacity 300ms;
 			}
@@ -126,7 +132,7 @@
 	&:not(.InputfieldRepeaterLoudControls) > .InputfieldContent > .Inputfields > .InputfieldRepeaterItem {
 		// repeater item that does NOT have delete pending
 		&:not(.InputfieldRepeaterDeletePending) {
-			> .InputfieldRepeaterHeaderInit:not(:hover) > .InputfieldRepeaterItemControls {
+			> .InputfieldRepeaterHeaderInit:not(:hover):not(:focus-within) > .InputfieldRepeaterItemControls {
 				opacity: 0;
 				transition: opacity 500ms;
 			}
