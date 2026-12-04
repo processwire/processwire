@@ -201,6 +201,9 @@ class ImageSizerEngineGD extends ImageSizerEngine {
 				// we have to swap width & height now!
 				$tmp = array($this->getWidth(), $this->getHeight());
 				$this->setImageInfo($tmp[1], $tmp[0]);
+				// focus zoom crop dimensions must use the rotated dimensions (processwire/processwire-issues#1626)
+				$fullWidth = $this->getWidth();
+				$fullHeight = $this->getHeight();
 			}
 		}
 
