@@ -37,3 +37,8 @@ img.pw-align-center, img.align_center, img.align-center, figure.pw-align-center,
   display: none;
 }
 
+.InputfieldTextareaRowsLimit > .InputfieldContent {
+  max-height: calc(var(--pw-textarea-rows, 5) * 1.6em + 2em);
+  overflow-y: auto;
+}
+

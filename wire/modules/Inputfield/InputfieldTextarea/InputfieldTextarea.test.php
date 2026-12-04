@@ -20,6 +20,7 @@ class WireTest_InputfieldTextarea extends WireTest {
 		$this->testRenderValue();
 		$this->testRenderValueHTML();
 		$this->testRowsAttribute();
+		$this->testRenderValueRows();
 		$this->testMultilineValue();
 		$this->testMaxlengthStandalone();
 		$this->testMaxlengthWithFieldtype();
@@ -134,6 +135,49 @@ class WireTest_InputfieldTextarea extends WireTest {
 		// Render includes custom rows
 		$html = $f->render();
 		$this->check('render() includes custom rows', 'rows="10"', $html, '*=');
+	}
+
+	/**
+	 * Optional limit of view-only output height to the rows setting
+	 *
+	 * processwire/processwire-issues#1627
+	 *
+	 */
+	protected function testRenderValueRows() {
+		$renderValue = function(Inputfield $f) {
+			$wrapper = $this->wire(new InputfieldWrapper());
+			$wrapper->add($f);
+			return $wrapper->renderValue();
+		};
+
+		$f = $this->newInputfield();
+		$f->rows = 3;
+		$f->val("Line 1\nLine 2");
+		$html = $renderValue($f);
+		$this->check('rows limit is off by default', false, strpos($html, 'InputfieldTextareaRowsLimit') !== false);
+		$this->check('rows limit off preserves value', 'Line 1<br', $html, '*=');
+
+		$f = $this->newInputfield();
+		$f->rows = 3;
+		$f->renderValueRows = true;
+		$f->val("Line 1\nLine 2");
+		$html = $renderValue($f);
+		$this->check('rows limit adds wrapper class in view mode', 'InputfieldTextareaRowsLimit', $html, '*=');
+		$this->check('rows limit sets rows CSS variable', '--pw-textarea-rows: 3', $html, '*=');
+		$this->check('rows limit preserves value', 'Line 1<br', $html, '*=');
+
+		$f = $this->newInputfield();
+		$f->renderValueRows = true;
+		$wrapper = $this->wire(new InputfieldWrapper());
+		$wrapper->add($f);
+		$html = $wrapper->render();
+		$this->check('rows limit does not apply when editable', false, strpos($html, 'InputfieldTextareaRowsLimit') !== false);
+
+		$f = $this->newInputfield();
+		$checkbox = $f->getConfigInputfields()->getChildByName('renderValueRows');
+		$this->check('rows limit has config checkbox', true, $checkbox instanceof InputfieldCheckbox);
+		$this->check('rows limit config is unchecked by default', false, (bool) $checkbox->attr('checked'));
+		$this->check('rows limit is allowed in field context', true, in_array('renderValueRows', $f->getConfigAllowContext(new Field())));
 	}
 
 	protected function testMultilineValue() {

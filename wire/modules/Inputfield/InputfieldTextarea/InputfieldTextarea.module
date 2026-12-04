@@ -9,6 +9,7 @@
  * https://processwire.com
  * 
  * @property int $rows Number of rows for textarea (default=5)
+ * @property bool|int $renderValueRows Limit height of view-only output to the number of rows? (default=false) 3.0.278+
  * @property int $contentType Content type, applicable when used with FieldtypeTextarea. See FieldtypeTextarea contentType constants (default=0)
  *
  */
@@ -44,6 +45,27 @@ class InputfieldTextarea extends InputfieldText {
 		$this->setAttribute('rows', self::defaultRows); 
 		$this->setAttribute('maxlength', $this->getDefaultMaxlength()); 
 		$this->set('contentType', FieldtypeTextarea::contentTypeUnknown); 
+		$this->set('renderValueRows', false);
+	}
+
+	/**
+	 * Render ready
+	 *
+	 * @param Inputfield|null $parent
+	 * @param bool $renderValueMode
+	 * @return bool
+	 *
+	 */
+	public function renderReady(?Inputfield $parent = null, $renderValueMode = false) {
+		if($renderValueMode && $this->renderValueRows) {
+			// limit height of view-only output to the rows setting (processwire/processwire-issues#1627)
+			$rows = (int) $this->attr('rows');
+			if($rows < 1) $rows = self::defaultRows;
+			$style = trim((string) $this->wrapAttr('style'), '; ');
+			$this->wrapAttr('style', ($style === '' ? '' : "$style; ") . "--pw-textarea-rows: $rows");
+			$this->addClass('InputfieldTextareaRowsLimit', 'wrapClass');
+		}
+		return parent::renderReady($parent, $renderValueMode);
 	}
 
 	/**
@@ -232,6 +254,15 @@ class InputfieldTextarea extends InputfieldText {
 		if($field->attr('value') == self::defaultRows) $field->collapsed = Inputfield::collapsedYes; 
 		$inputfields->append($field);
 
+		/** @var InputfieldCheckbox $field */
+		$field = $this->wire()->modules->get('InputfieldCheckbox');
+		$field->setAttribute('name', 'renderValueRows');
+		$field->label = $this->_('Limit height to rows when not editable');
+		$field->description = $this->_('When the field is shown but not editable (locked or view-only), limit the height of the shown value to the number of rows above, with a scrollbar when the content is taller.');
+		if($this->renderValueRows) $field->attr('checked', 'checked');
+		$field->collapsed = Inputfield::collapsedBlank;
+		$inputfields->append($field);
+
 		return $inputfields; 
 	}
 
@@ -243,7 +274,7 @@ class InputfieldTextarea extends InputfieldText {
 	 * 
 	 */
 	public function ___getConfigAllowContext($field) {
-		return array_merge(parent::___getConfigAllowContext($field), array('rows')); 
+		return array_merge(parent::___getConfigAllowContext($field), array('rows', 'renderValueRows'));
 	}
 	
 }

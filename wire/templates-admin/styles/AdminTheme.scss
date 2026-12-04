@@ -75,3 +75,9 @@ img, figure, div, table {
 .pw-notices .pw-notice-group-child {
 	display: none;	
 }
+
+// view-only textarea limited to its rows setting (InputfieldTextarea renderValueRows option)
+.InputfieldTextareaRowsLimit > .InputfieldContent {
+	max-height: calc(var(--pw-textarea-rows, 5) * 1.6em + 2em);
+	overflow-y: auto;
+}

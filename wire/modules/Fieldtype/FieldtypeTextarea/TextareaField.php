@@ -15,6 +15,7 @@
  * Configured with InputfieldTextarea (or alternate inputfieldClass)
  * ==============================
  * @property int $rows Number of visible rows in the textarea (default=5).
+ * @property bool|int $renderValueRows Limit height of the shown value to the rows setting when not editable (locked or view-only)? (default=false) 3.0.278+
  *
  * @since 3.0.258
  *

@@ -31,10 +31,11 @@ behaviors for multi-line text:
 Only properties unique to InputfieldTextarea are listed here. See
 [[InputfieldText]] for inherited properties.
 
-| Property      | Type  | Default | Description                                                              |
-|---------------|-------|---------|--------------------------------------------------------------------------|
-| `rows`        | `int` | `5`     | Number of rows shown for the textarea                                    |
-| `contentType` | `int` | `0`     | Content type when used with FieldtypeTextarea (see constants below)      |
+| Property          | Type   | Default | Description                                                                  |
+|-------------------|--------|---------|------------------------------------------------------------------------------|
+| `rows`            | `int`  | `5`     | Number of rows shown for the textarea                                        |
+| `renderValueRows` | `bool` | `false` | Limit the height of the shown value to `rows` when not editable (3.0.278+)   |
+| `contentType`     | `int`  | `0`     | Content type when used with FieldtypeTextarea (see constants below)          |
 
 ## Constants
 
@@ -142,4 +143,5 @@ $f->showCount = InputfieldText::showCountChars;
 - When `contentType` is HTML, `renderValue()` uses `$sanitizer->purify()` for safe output.
 - Rich text editors (TinyMCE, CKEditor) extend this class and may override rendering entirely.
 - The `rows` attribute controls the visual height of the textarea. The browser adds a scrollbar when content exceeds the visible area.
+- When the field is shown but not editable (locked or view-only), its value is shown as text at full height by default. Enable `renderValueRows` to limit that height to the number of `rows`, with a scrollbar when the content is taller. This also applies to TinyMCE and CKEditor, which extend InputfieldTextarea. It can be set per template (field context).
 - **Source file:** `wire/modules/Inputfield/InputfieldTextarea/InputfieldTextarea.module`.
