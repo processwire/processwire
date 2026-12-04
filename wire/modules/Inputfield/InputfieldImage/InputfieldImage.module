@@ -679,7 +679,20 @@ class InputfieldImage extends InputfieldFile implements InputfieldItemList, Inpu
 			</div>
 		";
 		
-		if(!$this->isEditableInRendering($pagefile)) return $out;
+		if(!$this->isEditableInRendering($pagefile)) {
+			// read-only details, visible when images are shown as a list
+			$name = $sanitizer->entities($pagefile->basename);
+			$description = $sanitizer->entities((string) $pagefile->description);
+			if(strlen($description)) $description = "<div class='InputfieldImageEdit__core'><p>$description</p></div>";
+			$out .= "
+				<div class='ImageData'>
+					<h2 class='InputfieldImageEdit__name'>$name</h2>
+					<span class='InputfieldImageEdit__info'>$fileStats</span>
+					$description
+				</div>
+			";
+			return $out;
+		}
 
 		if($this->uploadOnlyMode) {
 			$out .= "

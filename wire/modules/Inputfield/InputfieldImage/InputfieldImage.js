@@ -1360,7 +1360,7 @@ function InputfieldImage($) {
 
 			//hrefPrev = href; //hrefPrev == href && href != 'left' && href != 'list' ? '' : href;
 			//sizePrev = size;
-			setupSortable($inputfield.find('.gridImages'));
+			if(!$inputfield.hasClass('InputfieldRenderValueMode')) setupSortable($inputfield.find('.gridImages'));
 			$a.trigger('blur');
 		};
 		
@@ -1553,7 +1553,8 @@ function InputfieldImage($) {
 			$inputfield.addClass('InputfieldImageInit');
 			
 			if(renderValueMode) {
-				return setupMagnificForRenderValue($inputfield);
+				// read-only: no sorting or size slider, but grid/list toggle still available
+				setupMagnificForRenderValue($inputfield);
 
 			} else if(maxFiles == 1) {
 				$inputfield.addClass('InputfieldImageMax1');
@@ -1564,7 +1565,7 @@ function InputfieldImage($) {
 			}
 
 			setupImageListToggle($inputfield);
-			setupSizeSlider($inputfield);
+			if(!renderValueMode) setupSizeSlider($inputfield);
 		}
 		
 		checkInputfieldWidth($inputfield);

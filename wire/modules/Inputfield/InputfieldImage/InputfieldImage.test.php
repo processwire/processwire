@@ -166,9 +166,19 @@ class WireTest_InputfieldImage extends WireTest {
 		$this->check('getAdminThumb attr includes focus string', true, isset($thumb['attr']['data-focus']));
 		$this->check('getAdminThumb title includes basename', $image->basename, $thumb['title'], '*=');
 
+		$image->description = 'Readonly <b>description</b>';
+		$f->gridMode = 'list';
 		$valueHtml = $f->renderValue();
 		$this->check('renderValue includes image markup', '<img ', $valueHtml, '*=');
 		$this->check('renderValue omits edit overlay controls', false, strpos($valueHtml, 'gridImage__hover') !== false);
+		// processwire/processwire-issues#1324
+		$this->check('renderValue includes list mode', "data-gridMode='list'", $valueHtml, '*=');
+		$this->check('renderValue includes read-only image data', "class='ImageData'", $valueHtml, '*=');
+		$this->check('renderValue image data includes filename', $image->basename, $valueHtml, '*=');
+		$this->check('renderValue image data includes dimensions', "{$image->width}&times;{$image->height}", $valueHtml, '*=');
+		$this->check('renderValue image data includes encoded description', 'Readonly &lt;b&gt;description&lt;/b&gt;', $valueHtml, '*=');
+		$this->check('renderValue omits editable filename', false, strpos($valueHtml, 'contenteditable') !== false);
+		$this->check('renderValue omits sort inputs', false, strpos($valueHtml, 'InputfieldFileSort') !== false);
 	}
 
 	protected function testButtonsActionsAndTooltip() {

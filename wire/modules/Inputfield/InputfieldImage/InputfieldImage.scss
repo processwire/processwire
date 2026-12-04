@@ -709,6 +709,11 @@ $focusPointCircleSize: 40px;
 	cursor: zoom-in;
 }
 
+.InputfieldRenderValueMode.InputfieldImageEditAll .gridImage__overflow,
+.InputfieldRenderValueMode.InputfieldImageEditAll .gridImage__overflow > img {
+	cursor: zoom-in;
+}
+
 
 /*****************************************************************************************
  * The "Edit All" mode is the "list" mode where edit inputs are showing for all images
