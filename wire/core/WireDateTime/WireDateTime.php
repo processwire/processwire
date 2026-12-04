@@ -660,6 +660,13 @@ class WireDateTime extends Wire {
 	 * - 5 months from now
 	 * - 3 years from now
 	 * 
+	 * ~~~~~
+	 * echo $datetime->relativeTimeStr('2026-01-15'); // i.e. "3 months ago"
+	 *
+	 * // approximate time between two dates (3.0.278+): "2 years"
+	 * echo $datetime->relativeTimeStr('2024-03-01', false, false, '2026-04-10');
+	 * ~~~~~
+	 *
 	 * This method also supports multi-language and will output in the current user's language, so long as the 
 	 * phrases in /wire/core/WireDateTime.php are translated in the language pack. 
 	 * 
@@ -674,10 +681,13 @@ class WireDateTime extends Wire {
 	 * @param bool $useTense Whether to append a tense like "ago" or "from now".
 	 *  - May be ok to disable in situations where all times are assumed in future or past.
 	 *  - In abbreviate=1 (shortest) mode, this removes the leading "+" or "-" from the string.
+	 *  - Specify false when using the `$relativeTo` argument to get the approximate time between two dates, i.e. "3 months".
+	 * @param int|string|null $relativeTo Unix timestamp or date string to compare to, or omit for the current time. 3.0.278+
 	 * @return string Formatted relative time string
+	 * @see WireDateTime::elapsedTimeStr()
 	 *
 	 */
-	public function ___relativeTimeStr($ts, $abbreviate = false, $useTense = true) {
+	public function ___relativeTimeStr($ts, $abbreviate = false, $useTense = true, $relativeTo = null) {
 		// Originally based upon: <http://www.php.net/manual/en/function.time.php#89415>
 
 		if(empty($ts)) {
@@ -715,7 +725,12 @@ class WireDateTime extends Wire {
 		}
 
 		$lengths = array("60","60","24","7","4.35","12","10");
-		$now = time();
+		if($relativeTo === null || $relativeTo === '') {
+			$now = time();
+		} else {
+			$now = ctype_digit("$relativeTo") ? (int) $relativeTo : strtotime($relativeTo);
+			if(empty($now)) return "";
+		}
 		if(!ctype_digit("$ts")) $ts = strtotime($ts);
 		if(empty($ts)) return "";
 

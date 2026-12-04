@@ -89,6 +89,14 @@ class WireTest_WireDateTime extends WireTest {
 		$this->check('relativeTimeStr(1, no tense) omits minus sign', false, strpos($datetime->relativeTimeStr($past, 1, false), '-') === 0);
 		$this->check('relativeTimeStr() supports custom substitutions', 'back', $datetime->relativeTimeStr($past, array('ago' => 'back')), '$=');
 		$this->check('relativeTimeStr(empty) returns Never', 'Never', $datetime->relativeTimeStr(0));
+		// processwire/processwire-issues#1328
+		$this->check('relativeTimeStr(relativeTo) between two dates', '2 years', $datetime->relativeTimeStr('2024-03-01', false, false, '2026-04-10'));
+		$this->check('relativeTimeStr(relativeTo) uses months', '3 months', $datetime->relativeTimeStr('2026-01-01', false, false, '2026-04-05'));
+		$this->check('relativeTimeStr(relativeTo) past tense', '3 months ago', $datetime->relativeTimeStr('2026-01-01', false, true, '2026-04-05'));
+		$this->check('relativeTimeStr(relativeTo) future tense', '3 months from now', $datetime->relativeTimeStr('2026-04-05', false, true, '2026-01-01'));
+		$this->check('relativeTimeStr(relativeTo) accepts timestamp', '1 day ago', $datetime->relativeTimeStr(86400 * 10, false, true, 86400 * 11));
+		$this->check('relativeTimeStr(relativeTo) invalid returns blank', '', $datetime->relativeTimeStr($past, false, true, 'not a date'));
+		$this->check('relativeTimeStr(relativeTo=null) is relative to now', $datetime->relativeTimeStr($past), $datetime->relativeTimeStr($past, false, true, null));
 		$this->check('date(relative-) omits tense', false, strpos($datetime->date('relative-', $past), 'ago') !== false);
 		$this->check('date(r) returns compact signed value', '-', $datetime->date('r', $past), '^=');
 	}

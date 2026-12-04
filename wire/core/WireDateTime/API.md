@@ -176,6 +176,15 @@ echo $datetime->relativeTimeStr($page->created, ['ago' => 'back', 'days' => 'dys
 // "2 dys back"
 ```
 
+The optional 4th argument (3.0.278+) is a timestamp or date string to compare to instead of now.
+Combined with `$useTense=false`, it gives the approximate time between two dates, including
+months and years, which `elapsedTimeStr()` does not use:
+
+```php
+echo $datetime->relativeTimeStr('2024-03-01', false, false, '2026-04-10'); // "2 years"
+echo $datetime->relativeTimeStr('2026-01-01', false, true, '2026-04-05');  // "3 months ago"
+```
+
 ### `elapsedTimeStr()`
 
 Returns a human-readable string expressing elapsed time between two timestamps.

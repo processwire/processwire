@@ -350,14 +350,15 @@ function wireSendFile($filename, array $options = array(), array $headers = arra
  * @param bool $useTense Whether to append a tense like “ago” or “from now”,
  * 	May be ok to disable in situations where all times are assumed in future or past.
  * 	In abbreviate=1 (shortest) mode, this removes the leading "+" or "-" from the string. 
+ * @param int|string|null $relativeTo Unix timestamp or date string to compare to, or omit for the current time. 3.0.278+
  * @return string
  * @see WireDateTime::relativeTimeStr()
  *
  */
-function wireRelativeTimeStr($ts, $abbreviate = false, $useTense = true) {
+function wireRelativeTimeStr($ts, $abbreviate = false, $useTense = true, $relativeTo = null) {
 	/** @var WireDateTime $datetime */
 	$datetime = wire('datetime');
-	return $datetime->relativeTimeStr($ts, $abbreviate, $useTense);
+	return $datetime->relativeTimeStr($ts, $abbreviate, $useTense, $relativeTo);
 }
 
 
