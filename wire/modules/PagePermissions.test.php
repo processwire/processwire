@@ -7,6 +7,7 @@ class WireTest_PagePermissions extends WireTest {
 		$this->testOptionalPermissionChanges();
 		$this->testCloneAccess();
 		$this->testUserSortAccess();
+		$this->testLanguageStatusAccess();
 		$wire = $this->wire();
 		$admin = $wire->user;
 		$superuser = $wire->users->get($wire->config->superUserPageID);
@@ -362,6 +363,70 @@ class WireTest_PagePermissions extends WireTest {
 			}
 			if($admin && $admin->id) $wire->users->delete($admin);
 			if($role && $role->id) $wire->roles->delete($role);
+			$wire->users->setCurrentUser($previousUser);
+		}
+	}
+
+	/**
+	 * Users that can edit languages can also change their hidden/locked status per their roles
+	 *
+	 * processwire/processwire-issues#1409
+	 *
+	 */
+	protected function testLanguageStatusAccess() {
+		$wire = $this->wire();
+		$languages = $wire->languages;
+		if(!$languages) {
+			$this->li('Skipped language status access test: languages not installed');
+			return;
+		}
+		$language = $languages->findNonDefault()->first();
+		if(!$language || !$language->id) $language = $languages->getDefault();
+		$previousUser = $wire->user;
+		$superuser = $wire->users->get($wire->config->superUserPageID);
+		$name = uniqid('wiretest_lang_status_');
+		$role = $user = null;
+		$permissionsCreated = [];
+		try {
+			$wire->users->setCurrentUser($superuser);
+			$role = $wire->roles->add($name);
+			foreach([ 'page-edit', 'lang-edit' ] as $permissionName) {
+				$permission = $wire->permissions->get($permissionName);
+				if(!$permission->id) {
+					$permission = $wire->permissions->add($permissionName);
+					$permissionsCreated[] = $permission;
+				}
+				$role->addPermission($permission);
+			}
+			$role->save();
+			$user = $wire->users->add($name);
+			$user->addRole($role);
+			$user->save();
+
+			$wire->users->setCurrentUser($user);
+			$this->check('language is editable by user with page-edit and lang-edit', true, $language->editable());
+			$this->check('user can hide language', true, $user->hasPermission('page-hide', $language));
+			$this->check('user still cannot delete language', false, $user->hasPermission('page-delete', $language));
+			if($wire->permissions->has('page-lock')) {
+				$this->check('user cannot lock language without page-lock', false, $user->hasPermission('page-lock', $language));
+				$wire->users->setCurrentUser($superuser);
+				$role->addPermission('page-lock');
+				$role->save();
+				$wire->users->setCurrentUser($user);
+				$this->check('user with page-lock can lock language', true, $user->hasPermission('page-lock', $language));
+			} else {
+				$this->check('user can lock language (page-lock delegated to page-edit)', true, $user->hasPermission('page-lock', $language));
+			}
+			$wire->users->setCurrentUser($superuser);
+			$role->removePermission('lang-edit');
+			$role->save();
+			$wire->users->setCurrentUser($user);
+			$this->check('user without lang-edit cannot hide language', false, $user->hasPermission('page-hide', $language));
+		} finally {
+			$wire->users->setCurrentUser($superuser);
+			if($user && $user->id) $wire->users->delete($user);
+			if($role && $role->id) $wire->roles->delete($role);
+			foreach($permissionsCreated as $permission) $wire->permissions->delete($permission);
 			$wire->users->setCurrentUser($previousUser);
 		}
 	}

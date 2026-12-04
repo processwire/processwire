@@ -5,7 +5,7 @@
  *
  * A type of Page used for storing an individual User
  * 
- * ProcessWire 3.x, Copyright 2022 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  * #pw-summary The $user API variable is a type of page representing the current user, and the User class is Page type used for all users.
@@ -240,8 +240,18 @@ class User extends Page {
 	 */
 	protected function ___hasPagePermission($name, ?Page $page = null) {
 
-		if($this->isSuperuser()) return true; 
+		if($this->isSuperuser()) return true;
 		$permissions = $this->wire()->permissions;
+
+		if($page && $page->template && $page->template->name === 'language' && is_string($name)
+			&& in_array($name, [ 'page-hide', 'page-lock', 'page-publish' ], true)) {
+			// language pages inherit access from the admin template, where only superuser has edit access, so for
+			// users that can edit languages (page-edit + lang-edit), check these status permissions per their roles,
+			// consistent with PagePermissions::pageEditable() (processwire/processwire-issues#1409)
+			if($this->hasPermission('page-edit') && $this->hasPermission('lang-edit')) {
+				return $this->hasPermission($name);
+			}
+		}
 
 		// convert $name to a Permission object (if it isn't already)
 		if($name instanceof Page) {
