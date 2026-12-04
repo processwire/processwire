@@ -179,6 +179,50 @@ class WireTest_FieldtypeImage extends WireTest {
 		if($p->id !== $page->id) $this->fail("Selector failed: $name=\"\"");
 		$this->li("Selector passed: $name=\"\"");
 		$this->testCrossFieldCopy($imgJpg);
+		$this->testOriginalNamedLikeVariation($imgJpg);
+	}
+
+	/**
+	 * An original named like a variation of another image is not treated as its variation
+	 *
+	 * processwire/processwire-issues#2385
+	 *
+	 */
+	protected function testOriginalNamedLikeVariation($filename) {
+		$pages = $this->wire()->pages;
+		$parent = $this->getTestPage();
+		foreach([ $this->fieldName, $this->fieldNameSingle ] as $otherFieldName) {
+			$page = $pages->new(['parent' => $parent, 'template' => $parent->template, 'name' => 'wire-test-image-variation-' . uniqid()]);
+			try {
+				$page->of(false);
+				$images = $page->get($this->fieldName);
+				$images->add($filename);
+				$page->save($this->fieldName);
+				$image = $images->first();
+				$other = $page->get($otherFieldName);
+				$other->add($filename);
+				$page->save($otherFieldName);
+				$otherImage = $other->last();
+				$variationName = $image->basename(false) . '.25x15.' . $image->ext();
+				$otherImage->rename($variationName);
+				$page->save();
+				$page = $pages->getFresh($page->id);
+				$page->of(false);
+				$image = $page->get($this->fieldName)->first();
+				$otherImage = $page->get($otherFieldName)->get("name=$variationName");
+				$label = $otherFieldName === $this->fieldName ? 'in same field' : 'in another field';
+				$this->check("Renamed original exists $label", true, $otherImage instanceof Pageimage && is_file($otherImage->filename));
+				if(!$otherImage instanceof Pageimage) continue;
+				$hash = md5_file($otherImage->filename);
+				$this->check("Original $label is not listed as a variation", 0, $image->getVariations()->count());
+				$image->rebuildVariations(2);
+				$this->check("Original $label is not overwritten by rebuildVariations()", $hash, md5_file($otherImage->filename));
+				$image->removeVariations();
+				$this->check("Original $label is not deleted by removeVariations()", true, is_file($otherImage->filename));
+			} finally {
+				$pages->delete($page, true);
+			}
+		}
 	}
 
 	/**

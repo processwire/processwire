@@ -357,6 +357,8 @@ class PageimageVariations extends Wire implements \IteratorAggregate, \Countable
 			unset($options[$key]);
 		}
 
+		$originals = null;
+
 		foreach($dir as $file) {
 
 			if($file->isDir() || $file->isDot()) continue;
@@ -364,6 +366,10 @@ class PageimageVariations extends Wire implements \IteratorAggregate, \Countable
 			$info = $this->getInfo($file->getFilename(), array('verbose' => $options['verbose']));
 			if(!$info) continue;
 			
+			// a file registered as an original on the page is not a variation, even if named like one
+			if($originals === null) $originals = $this->getOriginalBasenames();
+			if(isset($originals[$file->getFilename()])) continue;
+
 			if($options['info'] && !$options['verbose']) {
 				$infos[] = $info;
 				continue;
@@ -436,6 +442,34 @@ class PageimageVariations extends Wire implements \IteratorAggregate, \Countable
 		if(empty($options)) $this->variations = $variations;
 
 		return $variations;
+	}
+
+	/**
+	 * Get basenames of files registered as originals in the page's file and image fields
+	 *
+	 * @return array Basenames in the keys
+	 * @since 3.0.278
+	 *
+	 */
+	protected function getOriginalBasenames() {
+		$basenames = array();
+		foreach($this->pagefiles as $pagefile) {
+			$basenames[$pagefile->basename] = true;
+		}
+		$page = $this->pagefiles->page;
+		if(!$page || !$page->id || !$page->template) return $basenames;
+		$fieldName = $this->pagefiles->field ? $this->pagefiles->field->name : '';
+		foreach($page->template->fieldgroup as $field) {
+			/** @var Field $field */
+			if(!$field->type instanceof FieldtypeFile || $field->name === $fieldName) continue;
+			$value = $page->getUnformatted($field->name);
+			if($value instanceof Pagefile) $value = array($value);
+			if(!is_iterable($value)) continue;
+			foreach($value as $pagefile) {
+				if($pagefile instanceof Pagefile) $basenames[$pagefile->basename] = true;
+			}
+		}
+		return $basenames;
 	}
 
 	/**
