@@ -430,6 +430,11 @@ $(document).ready(function() {
 				
 				var errorMsg = '';
 
+				// clear errors from a previous upload so that only errors for this upload are shown
+				$fileList.children('li.AjaxUpload').filter(function() {
+					return $(this).children('.InputfieldFileInfo.ui-state-error').length > 0;
+				}).remove();
+
 				if(typeof files !== "undefined") {
 					for(var i=0, l=files.length; i<l; i++) {
 

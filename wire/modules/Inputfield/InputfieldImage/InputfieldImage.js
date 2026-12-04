@@ -2224,6 +2224,9 @@ function InputfieldImage($) {
 				var toKilobyte = function(i) {
 					return parseInt(i / 1024, 10);
 				};
+
+				// clear errors from a previous upload so that only errors for this upload are shown
+				$errorParent.empty();
 				
 				if(typeof files === "undefined") {
 					fileList.innerHTML = "No support for the File API in this web browser";
