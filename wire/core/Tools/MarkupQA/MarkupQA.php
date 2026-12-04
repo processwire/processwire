@@ -17,7 +17,7 @@
  * 
  * Runtime errors are logged to: /site/assets/logs/markup-qa-errors.txt
  * 
- * ProcessWire 3.x, Copyright 2023 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  */ 
@@ -321,8 +321,9 @@ class MarkupQA extends Wire {
 	public function sleepLinks(&$value) {
 	
 		// if there are no href attributes, there's nothing to sleep 
-		// if there is already a data-pwid attribute present, then links are already asleep
-		if(strpos($value, 'href=') === false || strpos($value, 'data-pwid=')) return;
+		// links that are already asleep (tab + data-pwid attribute) are not matched by the regex below, so a link
+		// left asleep (i.e. to a page in the trash) does not prevent other links from being slept (processwire/processwire-issues#1463)
+		if(strpos($value, 'href=') === false) return;
 	
 		$info = $this->verbose() ? $this->page->get('_markupQA') : array();
 		if(!is_array($info)) $info = array();
@@ -443,6 +444,10 @@ class MarkupQA extends Wire {
 					// append url segment path to the pwid
 					$pwid .= "/$urlSegmentStr";
 				}
+				// remove any data-pwid attribute already present in other form, i.e. data-pwid="123" from an editor
+				if(stripos($start, 'data-pwid=') !== false) {
+					$start = preg_replace('/\s+data-pwid=(["\']?)[^\s"\'<>]*\1/i', '', $start);
+				}
 				$replacements[$full] = "$start\tdata-pwid=$pwid$href$path$end";
 				$counts['internal']++;
 				if($debug) {
@@ -544,12 +549,13 @@ class MarkupQA extends Wire {
 		
 			$livePath = $this->getPagePathFromId($pageID, $language);
 			
-			if($urlSegmentStr) {
+			if($livePath && $urlSegmentStr) {
 				$livePath = rtrim($livePath, '/') . "/$urlSegmentStr";
 				if(substr($path, '-1') === '/') $livePath .= '/';
 			}
 			
-			if(strlen($rootURL) > 1) {
+			if($livePath && strlen($rootURL) > 1) {
+				// note: only when page found, as otherwise $livePath would be the root URL (processwire/processwire-issues#1463)
 				$livePath = rtrim($rootURL, '/') . $livePath;
 				$href = ' ' . ltrim($href); // immunity to wakeupUrls(), replacing tab with space
 			}
@@ -571,9 +577,14 @@ class MarkupQA extends Wire {
 				if($ignore) {
 					// path should be ignored and left as-is
 				} else if(strpos($livePath, '/trash/') !== false) {
-					// linked page is in trash, we won't update it but we'll produce a warning
-					$this->linkWarning("$path => $livePath (" . $this->_('it is in the trash') . ')');
-					continue;
+					// linked page is in trash: if another page now has the linked path, keep the path and drop the
+					// data-pwid so that the next sleepLinks() links it to that page (processwire/processwire-issues#1463)
+					if(!$this->isLivePagePath($path, $pageID)) {
+						// otherwise we won't update it but we'll produce a warning
+						$this->linkWarning("$path => $livePath (" . $this->_('it is in the trash') . ')');
+						continue;
+					}
+					$href = $matches[3][$key]; // path is not from $livePath, so let wakeupUrls() add the root URL
 				} else if(strpos($livePath, $adminPath) === 0) {
 					// do not update paths that point in admin
 					$this->linkWarning("$path => $livePath (" . $this->_('points to the admin') . ')');
@@ -601,6 +612,25 @@ class MarkupQA extends Wire {
 		}
 		
 		return $replacements;
+	}
+
+	/**
+	 * Does the given path (relative to site root) resolve to a page other than $pageID that is not in the trash?
+	 *
+	 * @param string $path
+	 * @param int $pageID
+	 * @return bool
+	 * @since 3.0.278
+	 *
+	 */
+	protected function isLivePagePath($path, $pageID) {
+		$languages = $this->wire()->languages;
+		$page = $this->wire()->pages->getByPath($path, [
+			'useLanguages' => $languages && $languages->hasPageNames(),
+			'allowUrlSegments' => false,
+			'useHistory' => false,
+		]);
+		return $page->id && $page->id != $pageID && !$page->isTrash();
 	}
 
 	/**
