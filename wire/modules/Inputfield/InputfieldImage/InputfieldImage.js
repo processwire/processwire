@@ -837,10 +837,13 @@ function InputfieldImage($) {
 			lastTop = top;
 		}); 
 	
+		// re-insert only when the position changes, since moving the element removes focus from
+		// an input in it, i.e. when a touch keyboard opening for the description resizes the window
 		if($insertBeforeItem) {
-			$edit.insertBefore($insertBeforeItem);
+			if($edit.next().get(0) !== $insertBeforeItem.get(0)) $edit.insertBefore($insertBeforeItem);
 		} else {
-			$edit.insertAfter($children.eq($children.length - 1));
+			var $lastItem = $children.eq($children.length - 1);
+			if($edit.prev().get(0) !== $lastItem.get(0)) $edit.insertAfter($lastItem);
 		}
 
 		/*
@@ -911,6 +914,12 @@ function InputfieldImage($) {
 				$el.addClass('gridImageEditing');
 			}
 		
+		}).on('click', '.gridImage__inner', function(e) {
+			// on touch devices the edit link (shown on hover) may not be displayed yet when the
+			// thumbnail is tapped, in which case the tap lands here rather than on the edit link
+			if(e.target !== this) return;
+			$(this).children('.gridImage__edit').trigger('click');
+
 		}).on('click', '.InputfieldImageEditAll img', function(e) {
 			e.stopPropagation();
 			e.preventDefault();
