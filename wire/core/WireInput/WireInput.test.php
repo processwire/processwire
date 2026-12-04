@@ -89,6 +89,7 @@ class WireTest_WireInput extends WireTest {
 		$this->testUrlSegments();
 		$this->testPagination();
 		$this->testUrlsAndRequestInfo();
+		$this->testUrlWhen404();
 		$this->testCookieManagement();
 		$this->testWireInputDataSearchingAndIteration();
 	}
@@ -242,6 +243,8 @@ class WireTest_WireInput extends WireTest {
 	protected function testUrlsAndRequestInfo() {
 		$input = $this->wire()->input;
 		$config = $this->wire()->config;
+		$currentPage = $this->wire()->page; // may be the 404 page when run from CLI
+		$this->wire('page', $this->getTestPage());
 
 		$this->check('url() includes current URL segments', 'photos/' . $input->urlSegment(2), $input->url(), '*=');
 		$this->check("url(['pageNum' => 2]) includes requested page number", $config->pageNumUrlPrefix . '2', $input->url(array('pageNum' => 2)), '*=');
@@ -295,6 +298,52 @@ class WireTest_WireInput extends WireTest {
 		$this->check("requestMethod('post') matches case-insensitively", true, $input->requestMethod('post'));
 		$this->check("is('post') aliases requestMethod()", true, $input->is('post'));
 		$this->check("is('get') returns false when request method differs", false, $input->is('get'));
+		$this->wire('page', $currentPage);
+	}
+
+	/**
+	 * When the 404 page renders in place of the requested URL, url() returns the requested URL
+	 *
+	 * processwire/processwire-issues#1592
+	 *
+	 */
+	protected function testUrlWhen404() {
+		$input = $this->wire()->input;
+		$config = $this->wire()->config;
+		$page404 = $this->wire()->pages->get($config->http404PageID);
+		if(!$page404->id) {
+			$this->li('Skipped: no 404 page');
+			return;
+		}
+		$currentPage = $this->wire()->page;
+		$requestUri = isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : null;
+		$urlSegments = array_values($input->urlSegments());
+		$pageNum = $input->pageNum();
+		$rootUrl = rtrim($config->urls->root, '/');
+		$testPath = rtrim($this->getTestPage()->path, '/');
+		try {
+			$this->wire('page', $page404);
+			$input->setPageNum(1);
+			$requests = [
+				'/aaa/bbb/file.html' => ['aaa', 'bbb', 'file.html'], // no part of path exists
+				"$testPath/bbb/file.html" => ['bbb', 'file.html'], // leading part of path exists
+			];
+			foreach($requests as $path => $segments) {
+				$input->setUrlSegments($segments);
+				$_SERVER['REQUEST_URI'] = $rootUrl . $path . '?x=1';
+				$this->check("url() on 404 returns requested path $path", $rootUrl . $path, $input->url());
+			}
+			$this->check("url(['page' => 404 page]) still uses 404 page URL", $page404->url, $input->url(['page' => $page404]), '^=');
+		} finally {
+			$this->wire('page', $currentPage);
+			$input->setUrlSegments($urlSegments);
+			$input->setPageNum($pageNum);
+			if($requestUri === null) {
+				unset($_SERVER['REQUEST_URI']);
+			} else {
+				$_SERVER['REQUEST_URI'] = $requestUri;
+			}
+		}
 	}
 
 	protected function expectedUrlSegment($value) {

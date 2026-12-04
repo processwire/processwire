@@ -6,7 +6,7 @@
  * WireInputData and the WireInput class together form a simple 
  * front end to PHP's $_GET, $_POST, and $_COOKIE superglobals.
  * 
- * ProcessWire 3.x, Copyright 2023 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  */
@@ -972,6 +972,7 @@ class WireInput extends Wire {
 			'pageNum' => 0, 
 		);
 
+		$pageRequested = is_array($options) && isset($options['page']);
 		$options = is_array($options) ? array_merge($defaults, $options) : $defaults;
 		
 		/** @var Page $page */
@@ -980,6 +981,12 @@ class WireInput extends Wire {
 		$sanitizer = $this->wire()->sanitizer;
 		$url = '';
 		
+		if(!$pageRequested && $page && $page->id && $config && $page->id == $config->http404PageID && isset($_SERVER['REQUEST_URI'])) {
+			// 404 page is rendering in place of the requested URL, so use the request URI rather than
+			// the 404 page URL combined with the unmatched URL segments (processwire/processwire-issues#1592)
+			$page = null;
+		}
+
 		if($page && $page->id) {
 			// pull URL from page
 			$url = $page->url();
