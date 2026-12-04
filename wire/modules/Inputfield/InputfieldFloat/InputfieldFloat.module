@@ -74,6 +74,7 @@ class InputfieldFloat extends InputfieldInteger {
 	protected function sanitizeValue($value) {
 		$precision = $this->getPrecision();
 		$precision = strlen("$precision") ? (int) $precision : null;
+		if(is_string($value)) $value = $this->localeUnconvertValue($value);
 		if(!strlen("$value")) {
 			$value = '';
 		} else if($this->digits > 0) {
@@ -184,6 +185,26 @@ class InputfieldFloat extends InputfieldInteger {
 		$parts = explode($decimal, $value, 2);
 		$value = implode('.', $parts);
 		return $value;
+	}
+
+	/**
+	 * Convert a value having the locale decimal point (when other than ".") to use "." decimal point
+	 *
+	 * This is the reverse of how the value is rendered in a text input, where the locale decimal
+	 * point is used. Without it, a value like "12,345" would be read as 12345 rather than 12.345.
+	 * Values with both "," and "." (i.e. "1.234,56") are left for the float sanitizer to handle.
+	 *
+	 * @param string $value
+	 * @return string
+	 * @since 3.0.278
+	 *
+	 */
+	protected function localeUnconvertValue($value) {
+		$locale = localeconv();
+		$decimal = $locale['decimal_point'];
+		if($decimal === '.' || $decimal === '' || strpos($value, '.') !== false) return $value;
+		if(substr_count($value, $decimal) !== 1) return $value;
+		return str_replace($decimal, '.', $value);
 	}
 
 	/**

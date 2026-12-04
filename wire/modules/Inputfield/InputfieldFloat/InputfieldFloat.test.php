@@ -20,6 +20,7 @@ class WireTest_InputfieldFloat extends WireTest {
 		$this->testInputTypeAndRender();
 		$this->testScientificNotation();
 		$this->testInitialValues();
+		$this->testLocaleDecimalRoundTrip();
 	}
 
 	public function finish() {
@@ -189,5 +190,48 @@ class WireTest_InputfieldFloat extends WireTest {
 		$f->val(3.5);
 		$f->initValue = 7.25;
 		$this->check('existing value wins over initValue', 'value="3.5"', $f->render(), '*=');
+	}
+
+	/**
+	 * A text input value rendered with a locale "," decimal point is read back as the same value
+	 *
+	 * processwire/processwire-issues#1341
+	 *
+	 */
+	protected function testLocaleDecimalRoundTrip() {
+		$previous = setlocale(LC_NUMERIC, '0');
+		$locale = setlocale(LC_NUMERIC, 'de_DE.UTF-8', 'de_DE.utf8', 'de_DE', 'de_DE@euro', 'German');
+		if($locale === false || localeconv()['decimal_point'] !== ',') {
+			if($previous !== false) setlocale(LC_NUMERIC, $previous);
+			$this->li('Skipped locale decimal tests: no locale with "," decimal point available');
+			return;
+		}
+		try {
+			foreach([ [3, '12.345'], [3, '1000.500'], [2, '1234567.89'] ] as $item) {
+				list($precision, $value) = $item;
+				$f = $this->newInputfield();
+				$f->digits = 12;
+				$f->precision = $precision;
+				$f->inputType = 'text';
+				$f->val($value);
+				preg_match('/value="([^"]*)"/', $f->render(), $matches);
+				$shown = isset($matches[1]) ? $matches[1] : '';
+				$this->check("$value renders with locale decimal point", strtr($value, '.', ','), $shown);
+				$f = $this->newInputfield();
+				$f->digits = 12;
+				$f->precision = $precision;
+				$f->inputType = 'text';
+				$data = [ 'price' => $shown ];
+				$f->processInput($this->wire(new WireInputData($data)));
+				$this->check("$shown is read back as $value", (float) $value, (float) $f->val());
+			}
+			$f = $this->newInputfield();
+			$f->digits = 12;
+			$f->precision = 2;
+			$f->val('1.234,56');
+			$this->check('value with both separators is still read normally', 1234.56, (float) $f->val());
+		} finally {
+			if($previous !== false) setlocale(LC_NUMERIC, $previous);
+		}
 	}
 }
