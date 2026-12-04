@@ -3,7 +3,7 @@
 /**
  * Handles import/export for ProcessField
  * 
- * ProcessWire 3.x, Copyright 2017 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  * @method InputfieldForm buildExport()
@@ -50,7 +50,7 @@ class ProcessFieldExportImport extends Wire {
 
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'export/';
 		$form->method = 'post';
 
 		$exportFields = $input->post('export_fields');
@@ -136,7 +136,7 @@ class ProcessFieldExportImport extends Wire {
 	
 		/** @var InputfieldForm $form */
 		$form = $this->modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'import/';
 		$form->method = 'post';
 		$form->attr('id', 'import_form');
 	
@@ -170,7 +170,7 @@ class ProcessFieldExportImport extends Wire {
 	
 		/** @var InputfieldForm $form */
 		$form = $this->modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'import/';
 		$form->method = 'post';
 		$form->attr('id', 'import_form');
 

@@ -8,7 +8,7 @@
  * For more details about how Process modules work, please see: 
  * /wire/core/Process.php 
  * 
- * ProcessWire 3.x, Copyright 2022 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  * @method InputfieldForm getListFilterForm()
@@ -708,7 +708,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id', 'ProcessTemplateAdd'); 
-		$form->attr('action', 'add'); 
+		$form->attr('action', $this->wire()->page->url . 'add');
 		$form->attr('method', 'post'); 
 
 		if(count($templateFiles)) { 
@@ -808,7 +808,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id', 'ProcessTemplateEdit'); 
-		$form->attr('action', "save"); 
+		$form->attr('action', $this->wire()->page->url . 'save');
 		$form->attr('method', 'post'); 
 
 		if(!is_file($template->filename) && !count($input->post) && !$input->get('modal')) {
@@ -3308,7 +3308,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm'); 
-		$form->attr('action', 'saveFieldgroup'); 
+		$form->attr('action', $this->wire()->page->url . 'saveFieldgroup');
 		$form->attr('method', 'post'); 
 
 		$list = '';
@@ -3455,7 +3455,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get("InputfieldForm"); 
 		$form->attr('method', 'post'); 
-		$form->attr('action', 'removeFields'); 
+		$form->attr('action', $this->wire()->page->url . 'removeFields');
 
 		/** @var InputfieldCheckboxes $checkboxes */
 		$checkboxes = $modules->get("InputfieldCheckboxes"); 
@@ -3588,7 +3588,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get("InputfieldForm"); 
 		$form->attr('method', 'post'); 
-		$form->attr('action', "rename?id={$this->template->id}"); 
+		$form->attr('action', $this->wire()->page->url . "rename?id={$this->template->id}");
 		$form->description = sprintf($this->_('Rename template "%1$s" to "%2$s"'), $this->template->name, $name);
 
 		/** @var InputfieldCheckbox $field */

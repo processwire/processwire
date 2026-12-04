@@ -3014,7 +3014,7 @@ class ProcessPageEdit extends Process implements WirePageEditor, ConfigurableMod
 
 		/** @var InputfieldForm $form */
 		$form = $this->modules->get("InputfieldForm");
-		$form->attr('action', 'saveTemplate');
+		$form->attr('action', $this->wire()->page->url . 'saveTemplate');
 		$form->attr('method', 'post');
 		$form->description = $labelAction;
 

@@ -1197,7 +1197,7 @@ class ProcessField extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id+name', 'ProcessFieldEdit'); 
-		$form->attr('action', 'save?id=' . $this->field->id); 
+		$form->attr('action', $this->wire()->page->url . 'save?id=' . $this->field->id);
 		$form->attr('method', 'post'); 
 		$form->addClass('InputfieldFormFocusFirst');
 		$this->form = $form;
@@ -2870,7 +2870,7 @@ class ProcessField extends Process implements ConfigurableModule {
 		/** @var InputfieldForm $form */
 		$form = $modules->get("InputfieldForm"); 
 		$form->attr('method', 'post');
-		$form->attr('action', 'saveChangeType'); 
+		$form->attr('action', $this->wire()->page->url . 'saveChangeType');
 		$form->head = sprintf($this->_('Change field type from "%1$s" to "%2$s"'), $this->field->type->longName, $newType->longName);  
 		$form->description = $this->_("Please note that changing the field type alters the database schema. If the new fieldtype is not compatible with the old, or if it contains a significantly different schema, it is possible for data loss to occur. As a result, you are advised to backup the database before completing a field type change."); // Change field type description
 
@@ -3011,7 +3011,7 @@ class ProcessField extends Process implements ConfigurableModule {
 	
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm'); 
-		$form->attr('action', "./send-templates-save?id={$this->field->id}");
+		$form->attr('action', $this->wire()->page->url . "send-templates-save?id={$this->field->id}");
 		
 		$fields = array($this->field); 
 		if($this->field->type instanceof FieldtypeFieldsetOpen) {

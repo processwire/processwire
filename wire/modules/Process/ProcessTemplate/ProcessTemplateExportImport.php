@@ -61,7 +61,7 @@ class ProcessTemplateExportImport extends Wire {
 		
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'export/';
 		$form->method = 'post';
 
 		$exportTemplates = $input->post('export_templates');
@@ -154,7 +154,7 @@ class ProcessTemplateExportImport extends Wire {
 	
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'import/';
 		$form->method = 'post';
 		$form->attr('id', 'import_form');
 	
@@ -211,7 +211,7 @@ class ProcessTemplateExportImport extends Wire {
 
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
-		$form->action = './';
+		$form->action = $this->wire()->page->url . 'import/';
 		$form->method = 'post';
 		$form->attr('id', 'import_form');
 

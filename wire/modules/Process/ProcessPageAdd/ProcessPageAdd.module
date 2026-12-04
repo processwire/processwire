@@ -337,7 +337,7 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$form = $modules->get('InputfieldForm'); 
 		$form->description = $this->getTemplateLabel($template); 
 		$form->method = 'get';
-		$form->action = './';
+		$form->action = $this->wire()->page->url;
 		$form->attr('id', 'select_parent_form'); 
 	
 		if($input->get('modal')) {
@@ -906,7 +906,10 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id', 'ProcessPageAdd'); 
 		$form->addClass('InputfieldFormFocusFirst');
-		$form->attr('action', './' . ($input->get('modal') ? "?modal=1" : '')); 
+		// action is the current URL with trailing slash, i.e. /processwire/page/add/ or /processwire/access/users/add/
+		$segmentStr = $input->urlSegmentStr();
+		$action = $this->wire()->page->url . (strlen($segmentStr) ? "$segmentStr/" : '');
+		$form->attr('action', $action . ($input->get('modal') ? "?modal=1" : ''));
 		$form->attr('data-ajax-url', $config->urls->admin . 'page/add/'); 
 		$form->attr('data-dup-note',  $this->_('The name entered is already in use. If you do not modify it, the name will be made unique automatically after you save.')); 
 		$form->attr('method', 'post');

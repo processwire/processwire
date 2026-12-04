@@ -11,7 +11,7 @@
  * This version also lifts several pieces of code from Soma's Modules Manager
  * specific to the parts involved with downloading modules from the directory.
  * 
- * ProcessWire 3.x, Copyright 2024 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  * @todo add support for module configuration inputfields with useLanguages option
@@ -1133,7 +1133,7 @@ class ProcessModule extends Process {
 
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
-		$form->attr('action', './download/');
+		$form->attr('action', $this->wire()->page->url . 'download/');
 		$form->attr('method', 'post');
 		$form->attr('id', 'ModuleInfo');
 		
@@ -1348,7 +1348,7 @@ class ProcessModule extends Process {
 			$this->headline($this->_('Downloaded:') . ' ' . $className);
 
 			$form->description = sprintf($this->_('%s is ready to install'), $className);
-			$form->attr('action', '../');
+			$form->attr('action', $this->wire()->page->url);
 			$form->attr('method', 'post');
 			$form->attr('id', 'install_confirm_form');
 
@@ -1472,7 +1472,7 @@ class ProcessModule extends Process {
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id', 'ModuleInfoRawForm');
-		$form->attr('action', "edit?name=$moduleName&info_raw=1");
+		$form->attr('action', $this->wire()->page->url . "edit?name=$moduleName&info_raw=1");
 		$form->attr('method', 'post');
 
 		$jsonFlags = JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
@@ -1538,7 +1538,7 @@ class ProcessModule extends Process {
 		/** @var InputfieldForm $form */
 		$form = $modules->get('InputfieldForm');
 		$form->attr('id', 'ModuleEditRawForm');
-		$form->attr('action', "edit?name=$moduleName&edit_raw=1");
+		$form->attr('action', $this->wire()->page->url . "edit?name=$moduleName&edit_raw=1");
 		$form->attr('method', 'post'); 
 
 		if(empty($moduleData) && !$input->is('post')) $this->warning($this->_('This module has no configuration data'));
@@ -1657,7 +1657,7 @@ class ProcessModule extends Process {
 		/** @var InputfieldForm $form */
 		$form = $modules->get("InputfieldForm"); 
 		$form->attr('id', 'ModuleEditForm'); 
-		$form->attr('action', "edit?name=$moduleName$collapseInfo"); 
+		$form->attr('action', $this->wire()->page->url . "edit?name=$moduleName$collapseInfo");
 		$form->attr('method', 'post'); 
 
 		$dependents = $modules->getRequiredBy($moduleName, true); 
@@ -2204,7 +2204,7 @@ class ProcessModule extends Process {
 	
 		/** @var InputfieldForm $form */
 		$form = $this->modules->get('InputfieldForm');
-		$form->attr('action', './');
+		$form->attr('action', $this->wire()->page->url);
 		$form->attr('method', 'post');
 		$form->attr('id', 'modules_install_confirm_form');
 		$form->addClass('ModulesList'); 
