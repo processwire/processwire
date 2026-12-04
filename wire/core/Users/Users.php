@@ -273,8 +273,9 @@ class Users extends PagesType {
 	public function ___saveReady(Page $page) {
 		/** @var User $user */
 		$user = $page;
-		// add guest role if user doesn't already have it
-		if(!$user->id && $user instanceof User) $this->checkGuestRole($user);
+		// add guest role if user doesn't already have it, as every user has the guest role
+		// (also for existing users, so that a removed guest role is not saved, issue #1310)
+		if($user instanceof User) $this->checkGuestRole($user);
 		return parent::___saveReady($user);
 	}
 

@@ -22,6 +22,30 @@ class WireTest_Users extends WireTest {
 		$this->testPermissionHelpers();
 		$this->testUserPermissionsAndIdentity();
 		$this->testAdminThemeByRole();
+		$this->testGuestRoleKept();
+	}
+
+	/**
+	 * Every user keeps the guest role, so that roles=guest selectors match all users
+	 *
+	 * processwire/processwire-issues#1310
+	 *
+	 */
+	protected function testGuestRoleKept() {
+		$users = $this->wire()->users;
+		$database = $this->wire()->database;
+		$guestRoleID = (int) $this->wire()->config->guestUserRolePageID;
+		$user = $users->add($this->userName('guestrole'));
+		$query = $database->prepare('SELECT data FROM field_roles WHERE pages_id=:id');
+		$query->bindValue(':id', $user->id, \PDO::PARAM_INT);
+		$query->execute();
+		$this->check('new user is saved with guest role', true, in_array($guestRoleID, array_map('intval', $query->fetchAll(\PDO::FETCH_COLUMN)), true));
+		$user->of(false);
+		$user->removeRole('guest');
+		$user->save();
+		$query->execute();
+		$this->check('guest role removed from existing user is saved again', true, in_array($guestRoleID, array_map('intval', $query->fetchAll(\PDO::FETCH_COLUMN)), true));
+		$this->check('roles=guest selector matches the user', 1, $users->find("roles=guest, id=$user->id, include=all")->count());
 	}
 
 	public function finish() {
@@ -367,6 +391,7 @@ class WireTest_Users extends WireTest {
 			$this->userName('add'),
 			$this->userName('member'),
 			$this->userName('admintheme'),
+			$this->userName('guestrole'),
 		)));
 	}
 
