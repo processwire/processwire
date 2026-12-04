@@ -514,9 +514,13 @@ function InputfieldRepeater($) {
 			var $insertItem = $inputfields.children('.InputfieldRepeaterInsertItem');
 			if($insertItem.length) {
 				depth = getItemDepth($insertItem);
-				$addItem.addClass('InputfieldStateCollapsed')
-				var $toggleIcon = $addItem.children('.InputfieldHeader').find('.toggle-icon');
-				$toggleIcon.toggleClass($toggleIcon.attr('data-to')); 
+				if(cloneID) {
+					// cloned or pasted items are collapsed, while new blank items remain open for
+					// input, as they are with "Add New" (processwire/processwire-issues#1596)
+					$addItem.addClass('InputfieldStateCollapsed');
+					var $toggleIcon = $addItem.children('.InputfieldHeader').find('.toggle-icon');
+					$toggleIcon.toggleClass($toggleIcon.attr('data-to'));
+				}
 				$insertItem.replaceWith($addItem);
 			} else {
 				$inputfields.append($addItem);
