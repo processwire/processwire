@@ -21,6 +21,7 @@ class WireTest_Page extends WireTest {
 		$this->testMetaStorageBoundaries();
 		$this->testMetaAfterPageGetsId();
 		$this->testIsChangedReferenceCycle();
+		$this->testSaveNoHooks();
 	}
 
 	public function finish() {
@@ -155,5 +156,44 @@ class WireTest_Page extends WireTest {
 
 	protected function key($name) {
 		return $this->prefix . $name;
+	}
+
+	/**
+	 * The noHooks option for $page->save() prevents hooks on Pages::save() and Pages::saveField()
+	 *
+	 * processwire/processwire-issues#1405
+	 *
+	 */
+	protected function testSaveNoHooks() {
+		$pages = $this->wire()->pages;
+		$page = $this->getTestPage();
+		$page->of(false);
+		$fired = [];
+		$hookIDs = [];
+		foreach([ 'save', 'saveField', 'saveReady', 'saved', 'saveFieldReady', 'savedField' ] as $method) {
+			$hookIDs[] = $pages->addHookBefore($method, function(HookEvent $event) use(&$fired) {
+				$fired[] = $event->method;
+			});
+		}
+		try {
+			$tests = [
+				'$page->save()' => function($options) use($page) { return $page->save($options); },
+				'$page->save(field)' => function($options) use($page) { return $page->save('title', $options); },
+			];
+			foreach($tests as $label => $save) {
+				$fired = [];
+				$page->title = uniqid('title-');
+				$this->check("$label saves with noHooks", true, $save([ 'noHooks' => true ]));
+				$this->check("$label with noHooks fires no save hooks", [], $fired);
+				$fired = [];
+				$page->title = uniqid('title-');
+				$save([]);
+				$method = $label === '$page->save()' ? 'save' : 'saveField';
+				$this->check("$label without noHooks fires Pages::$method hook", true, in_array($method, $fired, true));
+			}
+			$this->check('noHooks save is stored', (string) $page->title, (string) $pages->getFresh($page->id)->title);
+		} finally {
+			foreach($hookIDs as $hookID) $pages->removeHook($hookID);
+		}
 	}
 }

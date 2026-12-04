@@ -2393,7 +2393,13 @@ class Page extends WireData implements \Countable, WireMatchable {
 	 * #pw-group-manipulation
 	 *
 	 * @param Field|string $field Optional field to save (name of field or Field object)
-	 * @param array $options See Pages::save() documentation for options. You may also specify $options as the first argument if no $field is needed.
+	 * @param array $options Optionally specify one or more of the following, or see Pages::save() for more options.
+	 *   You may also specify $options as the first argument if no $field is needed.
+	 * - `quiet` (bool): When true, modified date and modified_users_id won't be updated (default=false).
+	 * - `adjustName` (bool): Adjust page name to ensure it is unique within its parent (default=true).
+	 * - `noFields` (bool): Bypass saving of custom fields, leaving only native properties to be saved (default=false).
+	 * - `noHooks` (bool): Prevent all save hooks, including hooks on Pages::save() and Pages::saveField() (default=false).
+	 *    Use with caution since some Fieldtypes and modules rely on save hooks to complete their work. 3.0.278+
 	 * @return bool Returns true on success false on fail
 	 * @throws WireException on database error
 	 * @see Pages::save(), Page::saveFields(), Pages::saveField(), Pages::saveReady(), Pages::saveFieldReady(), Pages::saved(), Pages::fieldSaved()
@@ -2408,19 +2414,22 @@ class Page extends WireData implements \Countable, WireMatchable {
 			$field = null;
 		}
 		
+		// with noHooks option, call the non-hookable versions so their hooks are also prevented
+		$noHooks = !empty($options['noHooks']);
+
 		if(empty($field)) {
-			return $pages->save($this, $options);
+			return $noHooks ? $pages->___save($this, $options) : $pages->save($this, $options);
 		}
 		
 		if($this->hasField($field)) {
 			// save field
-			return $pages->saveField($this, $field, $options);
+			return $noHooks ? $pages->___saveField($this, $field, $options) : $pages->saveField($this, $field, $options);
 		}
 
 		// save only native properties
 		$options['noFields'] = true; 
 		
-		return $pages->save($this, $options);
+		return $noHooks ? $pages->___save($this, $options) : $pages->save($this, $options);
 	}
 
 	/**

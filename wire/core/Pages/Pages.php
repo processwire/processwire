@@ -883,7 +883,7 @@ class Pages extends Wire {
 	 * - `getVerbose` (bool): Return verbose array of data about the save, rather than a boolean. 3.0.265+
 	 * - `saveAll` (bool): Call savePageField() method on all Fieldtypes, even if field not indicated as changed? (default=true, preserves historical behavior) 3.0.265+
 	 * - `throw` (bool): Throw exceptions on errors rather than returning false. 3.0.265+
-	 * - `noHooks` (boolean): Prevent before/after save hooks (default=false), please also use $pages->___save() for call.
+	 * - `noHooks` (boolean): Prevent before/after save hooks (default=false). Call `$pages->___save()` rather than `$pages->save()` so that hooks on this method are also prevented, or use `$page->save()` which does that for you.
 	 * - `noFields` (boolean): Bypass saving of custom fields, leaving only native properties to be saved (default=false).
 	 * @return bool|array True on success, false on failure, or verbose array of data if `getVerbose` option is true.
 	 * @throws WireException Throws on fatal errors unless `throw` option set to false.
@@ -911,7 +911,7 @@ class Pages extends Wire {
 	 * @param string|Field $field Field object or name (string)
 	 * @param array|string $options Optionally specify one or more of the following to modify default behavior:
 	 * - `quiet` (boolean): Specify true to bypass updating of modified user and time (default=false). 
-	 * - `noHooks` (boolean): Prevent before/after save hooks (default=false), please also use $pages->___saveField() for call.
+	 * - `noHooks` (boolean): Prevent before/after save hooks (default=false). Call `$pages->___saveField()` rather than `$pages->saveField()` so that hooks on this method are also prevented, or use `$page->save($field)` which does that for you.
 	 * @return bool True on success, false on failure
 	 * @throws WireException
 	 * @see Page::save(), Page::setAndSave(), Pages::save()

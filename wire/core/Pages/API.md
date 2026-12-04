@@ -189,7 +189,7 @@ $pages->insertAfter($p, $afterPage);
 | `quiet`             | `false`  | Skip updating modified date/user                                            |
 | `adjustName`        | `true`   | Auto-adjust name to be unique within parent                                 |
 | `ignoreFamily`      | `false`  | Bypass family/parent restriction checks                                     |
-| `noHooks`           | `false`  | Skip before/after save hooks                                                |
+| `noHooks`           | `false`  | Skip save hooks; call via `$pages->___save()` or `$page->save()`            |
 | `noFields`          | `false`  | Save only native page properties, not fields                                |
 | `saveAll`           | `true`   | Call savePageField() on all fields, even those not marked changed. 3.0.265+ |
 | `throw`             | `true`   | Throw exceptions on errors rather than returning false. 3.0.265+            |
