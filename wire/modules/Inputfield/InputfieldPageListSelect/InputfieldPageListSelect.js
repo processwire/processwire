@@ -11,6 +11,7 @@ var InputfieldPageListSelect = {
 			selectShowPath: parseInt($inputfield.attr('data-showPath')) > 0 ? true : false, 
 			selectAllowUnselect: parseInt($inputfield.attr('data-allowUnselect')) > 0 ? true : false,
 			selectShowPageHeader: true, 
+			selectTemplates: $inputfield.attr('data-templates') ? $inputfield.attr('data-templates').split(',') : [],
 			selectStartLabel: $inputfield.attr('data-start'),
 			selectSelectLabel: $inputfield.attr('data-select'),
 			selectUnselectLabel: $inputfield.attr('data-unselect'),

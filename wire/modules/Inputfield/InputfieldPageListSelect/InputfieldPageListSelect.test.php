@@ -11,6 +11,31 @@ class WireTest_InputfieldPageListSelect extends WireTest {
 		$this->testSingleRenderAndMarkupValue();
 		$this->testMultipleValueHandling();
 		$this->testMultipleRenderAndMarkupValue();
+		$this->testSelectableTemplates();
+	}
+
+	/**
+	 * Templates that selectable pages are limited to are passed to the page list
+	 *
+	 * processwire/processwire-issues#1314
+	 *
+	 */
+	protected function testSelectableTemplates() {
+		$templates = $this->wire()->templates;
+		$basic = $templates->get('basic-page');
+		$home = $templates->get('home');
+		if(!$basic || !$home) {
+			$this->li('Skipped selectable templates test: basic-page or home template not present');
+			return;
+		}
+		foreach([ 'single' => $this->newSingle('tpl_single'), 'multiple' => $this->newMultiple('tpl_multi') ] as $type => $f) {
+			$f->parent_id = 1;
+			$this->check("$type render has no template limit by default", true, strpos($f->render(), 'data-templates=""') !== false || strpos($f->render(), 'data-templates') === false);
+			$f->set('template_id', $basic->id);
+			$f->set('template_ids', [ $home->id, $basic->id ]);
+			$this->check("$type getSelectableTemplateNames()", [ $home->name, $basic->name ], $f->getSelectableTemplateNames());
+			$this->check("$type render includes selectable templates", true, strpos($f->render(), "data-templates=\"$home->name,$basic->name\"") !== false);
+		}
 	}
 
 	/**

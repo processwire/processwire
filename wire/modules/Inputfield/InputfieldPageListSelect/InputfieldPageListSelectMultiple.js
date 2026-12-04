@@ -21,6 +21,7 @@ var InputfieldPageListSelectMultiple = {
 			showRootPage: true, 
 			selectMultiple: true, 
 			selectShowPageHeader: false,
+			selectTemplates: $t.attr('data-templates') ? $t.attr('data-templates').split(',') : [],
 			selectSelectHref: $t.attr('data-href'),
 			selectStartLabel: $t.attr('data-start'),
 			selectCancelLabel: $t.attr('data-cancel'),

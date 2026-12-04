@@ -3,7 +3,7 @@
  *
  * Provides the Javascript/jQuery implementation of the PageList process when used with the JSON renderer
  * 
- * ProcessWire 3.x (development), Copyright 2016 by Ryan Cramer
+ * ProcessWire 3.x (development), Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  */
@@ -87,6 +87,9 @@ $(document).ready(function() {
 
 			// href attribute of 'select' link
 			selectSelectHref: '#', 
+
+			// in select mode, template names of pages that may be selected (blank array for any)
+			selectTemplates: [],
 
 			// href attribute of 'unselect' link
 			selectUnselectHref: '#',
@@ -772,7 +775,9 @@ $(document).ready(function() {
 				if(child.note && child.note.length) $li.append($("<span>" + child.note + "</span>").addClass('PageListNote detail')); 	
 				
 				var $actions = $("<ul></ul>").addClass('PageListActions actions'); 
-				var links = options.rootPageID == child.id ? [] : [{ name: options.selectSelectLabel, url: options.selectSelectHref }]; 
+				// pages with templates other than selectTemplates (when specified) are shown but not selectable
+				var selectable = !options.selectTemplates.length || $.inArray(child.template, options.selectTemplates) > -1;
+				var links = options.rootPageID == child.id || !selectable ? [] : [{ name: options.selectSelectLabel, url: options.selectSelectHref }];
 				if(options.mode == 'actions') {
 					links = child.actions; 
 				} else if(options.selectAllowUnselect) {

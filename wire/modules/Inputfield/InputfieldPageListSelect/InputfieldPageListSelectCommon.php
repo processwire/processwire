@@ -29,6 +29,30 @@ trait InputfieldPageListSelectCommon {
 	}
 
 	/**
+	 * Get names of templates that selectable pages are limited to (from template_id and template_ids settings)
+	 *
+	 * Pages using other templates are still shown in the page list, so that their children can be
+	 * reached, but they cannot be selected.
+	 *
+	 * @return array Template names, or blank array if not limited
+	 * @since 3.0.278
+	 *
+	 */
+	public function getSelectableTemplateNames() {
+		$templates = $this->wire()->templates;
+		$templateIDs = $this->get('template_ids');
+		if(!is_array($templateIDs)) $templateIDs = array();
+		$templateID = (int) $this->get('template_id');
+		if($templateID) $templateIDs[] = $templateID;
+		$names = array();
+		foreach($templateIDs as $id) {
+			$template = $templates->get((int) $id);
+			if($template) $names[$template->name] = $template->name;
+		}
+		return array_values($names);
+	}
+
+	/**
 	 * Render markup value for PageListSelect/PageListSelectMultiple
 	 * 
 	 * @param int|int[] $value

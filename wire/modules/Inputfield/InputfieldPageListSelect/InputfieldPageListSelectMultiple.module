@@ -111,6 +111,7 @@ class InputfieldPageListSelectMultiple extends Inputfield
 		$attrs['data-unselect'] = $this->unselectLabel; // selectUnselectLabel
 		$attrs['data-more'] = $this->moreLabel; // moreLabel
 		$attrs['data-labelName'] = $this->attr('name');
+		$attrs['data-templates'] = implode(',', $this->getSelectableTemplateNames());
 	
 		$attrStr = $this->getAttributesString($attrs);
 		$attrStr = "value='" . implode(',', $this->value) . "' $attrStr";

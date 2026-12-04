@@ -63,6 +63,7 @@ class InputfieldPageListSelect extends Inputfield implements InputfieldPageListS
 		$attrs['data-more'] = $this->moreLabel;
 		$attrs['data-cancel'] = $this->cancelLabel;
 		$attrs['data-labelName'] = $this->attr('name');
+		$attrs['data-templates'] = implode(',', $this->getSelectableTemplateNames());
 
 		$out = "<input type='text' " . $this->getAttributesString($attrs) . " />";
 
