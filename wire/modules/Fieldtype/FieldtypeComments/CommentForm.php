@@ -8,7 +8,7 @@
  * Use of this is optional, and it's primarily here for example purposes. 
  * You can make your own markup/output for the form directly in your own templates. 
  * 
- * ProcessWire 3.x, Copyright 2016 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  */
@@ -540,7 +540,12 @@ class CommentForm extends Wire implements CommentFormInterface {
 			if(!is_null($value)) $inputValues[$key] = $value; 
 		}
 
-		if($options['processInput'] && $input->post($submitKey) == 1) {
+		// when multiple comment forms are on the same page, only process the one for the posted page_id
+		// (processwire/processwire-issues#1577)
+		$postPageID = (int) $input->post('page_id');
+		$isPostForThisPage = !$postPageID || $postPageID === (int) $this->page->id;
+
+		if($options['processInput'] && $input->post($submitKey) == 1 && $isPostForThisPage) {
 			$comment = $this->processInput(); 
 			if($comment) { 
 				$note = $this->renderSuccess($comment); // success, return
@@ -864,6 +869,10 @@ class CommentForm extends Wire implements CommentFormInterface {
 
 		$data = $this->wire('input')->post; 
 		if(!count($data) || !$this->commentsField) return false; 	
+
+		// posted page_id must match the page this form is for (processwire/processwire-issues#1577)
+		$postPageID = (int) $data->page_id;
+		if($postPageID && $postPageID !== (int) $this->page->id) return false;
 
 		if($key = $this->options['requireSecurityField']) {
 			if(empty($data[$key])) return false; 
