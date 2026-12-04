@@ -288,10 +288,6 @@ var ProcessWireAdmin = {
 				$ul.hide();
 				$a.removeClass('hover');
 			}, 50);
-
-			if($("body").hasClass('touch-device')) {
-				$(this).attr('data-touchCnt', 0);
-			}
 		}
 
 		function hoverDropdownAjaxItem($a) {
@@ -427,44 +423,49 @@ var ProcessWireAdmin = {
 
 		}
 
-		var $lastTouchClickItem = null;
+		/**
+		 * Setup touch support for nav items having submenus
+		 *
+		 * The first tap on such an item opens its submenu and the second tap follows its link.
+		 * A tap is identified by its touchstart event rather than by the touch-device detection
+		 * at login, so this also works on devices having both touch and mouse. The click is
+		 * intercepted in the capture phase, before the dropdown click handlers see it.
+		 *
+		 */
+		function setupTouch() {
 
-		function touchClick(e) {
-			var $item = $(this);
-			var touchCnt = $item.attr('data-touchCnt');
-			if($lastTouchClickItem && $item.attr('id') != $lastTouchClickItem.attr('id')) {
-				$lastTouchClickItem.attr('data-touchCnt', 0);
+			var selector = 'a.pw-dropdown-toggle:not(.pw-dropdown-toggle-click), .pw-dropdown-menu a.pw-has-items';
+			var lastTouch = null; // { a: element, time: ms, open: bool }
+
+			function getItem(e) {
+				return e.target && e.target.closest ? e.target.closest(selector) : null;
 			}
-			$lastTouchClickItem = $item;
-			if(!touchCnt) touchCnt = 0;
-			touchCnt++;
-			$item.attr('data-touchCnt', touchCnt);
-			
-			if(touchCnt == 2 || ($item.hasClass('pw-has-ajax-items') && !$item.closest('ul').hasClass('topnav'))) {
-				var href = $item.attr('href');
-				$item.attr('data-touchCnt', 0);
-				if(typeof href != "undefined" && href.length > 1) {
-					return true;
-				} else {
-					$item.trigger('mouseleave');
-				}
-			} else {
-				var datafrom = $item.attr('data-from');	
-				if(typeof datafrom == "undefined") var datafrom = '';
-				if(datafrom.indexOf('topnav') > -1) {
-					var from = datafrom.replace('topnav-', '') + '-';
-					$("a.pw-dropdown-toggle.hover:not('." + from + "')").attr('data-touchCnt', 0).trigger('mouseleave');
-				}
-				$item.mouseenter();
+
+			function submenuIsOpen(a) {
+				var $a = $(a);
+				var $ul = $a.hasClass('pw-dropdown-toggle') ? $a.data('pw-dropdown-ul') : $a.siblings('ul');
+				return $ul ? $ul.is(':visible') : false;
 			}
-			return false;
+
+			document.addEventListener('touchstart', function(e) {
+				var a = getItem(e);
+				lastTouch = a ? { a: a, time: Date.now(), open: submenuIsOpen(a) } : null;
+			}, { capture: true, passive: true });
+
+			document.addEventListener('click', function(e) {
+				var touch = lastTouch;
+				lastTouch = null;
+				if(!touch || touch.open || Date.now() - touch.time > 1000) return;
+				if(getItem(e) !== touch.a) return;
+				// first tap: the emulated mouseenter opens the submenu, so do not follow the link
+				e.preventDefault();
+				e.stopPropagation();
+			}, true);
 		}
 
 		function init() {
 
-			if($("body").hasClass('touch-device')) {
-				$(document).on("touchstart", "a.pw-dropdown-toggle, a.pw-has-items", touchClick);
-			}
+			setupTouch();
 
 			$(".pw-dropdown-menu").on("click", "a:not(.pw-modal)", function(e) {
 				e.stopPropagation();
