@@ -1184,9 +1184,18 @@ class PagePermissions extends WireData implements Module {
 	 */
 	public function sortable($event) {
 		/** @var Page $page */
-		$page = $event->object; 
-		$sortable = false; 
-		if($page->id > 1 && $page->editable() && $this->user->hasPermission('page-sort', $page->parent)) $sortable = true; 
+		$page = $event->object;
+		$user = $this->wire()->user;
+		$sortable = false;
+		if($page->id > 1 && $page->editable()) {
+			if($user->hasPermission('page-sort', $page->parent)) {
+				$sortable = true;
+			} else if($page instanceof User && $user->hasPermission('user-admin')) {
+				// user-admin permission implies sort access for users in a users parent, consistent with
+				// the add access it implies there (processwire/processwire-issues#1456 and #1469)
+				$sortable = in_array((int) $page->parent_id, $this->wire()->config->usersPageIDs);
+			}
+		}
 		$event->return = $sortable;
 	}
 

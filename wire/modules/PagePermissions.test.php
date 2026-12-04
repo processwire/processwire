@@ -6,6 +6,7 @@ class WireTest_PagePermissions extends WireTest {
 	public function execute() {
 		$this->testOptionalPermissionChanges();
 		$this->testCloneAccess();
+		$this->testUserSortAccess();
 		$wire = $this->wire();
 		$admin = $wire->user;
 		$superuser = $wire->users->get($wire->config->superUserPageID);
@@ -286,6 +287,81 @@ class WireTest_PagePermissions extends WireTest {
 			if($user && $user->id) $wire->users->delete($user);
 			if($role && $role->id) $wire->roles->delete($role);
 			foreach($permissionsCreated as $permission) $wire->permissions->delete($permission);
+			$wire->users->setCurrentUser($previousUser);
+		}
+	}
+
+	/**
+	 * A user administrator can sort users in an alternate users parent without page-sort on that parent
+	 *
+	 * processwire/processwire-issues#1456 and #1469
+	 *
+	 */
+	protected function testUserSortAccess() {
+		$wire = $this->wire();
+		$config = $wire->config;
+		$previousUser = $wire->user;
+		$previousProcess = $wire->process;
+		$previousUsersPageIDs = $config->usersPageIDs;
+		$superuser = $wire->users->get($config->superUserPageID);
+		$name = uniqid('wiretest_user_sort_');
+		$role = $admin = $template = $parent = $other = null;
+		$items = [];
+		try {
+			$wire->users->setCurrentUser($superuser);
+			$role = $wire->roles->add($name);
+			foreach(['page-edit', 'user-admin'] as $permissionName) {
+				$role->addPermission($wire->permissions->get($permissionName));
+			}
+			$role->save();
+			$admin = $wire->users->add($name);
+			$admin->addRole($role);
+			$admin->save();
+			$template = $wire->templates->add($name);
+			$template->useRoles = true;
+			$template->setRoles([$config->guestUserRolePageID, $role->id], 'view');
+			$template->setRoles([$role->id], 'edit');
+			$template->save();
+			$parent = $wire->pages->new(['template' => $template, 'parent' => 1, 'name' => $name]);
+			$other = $wire->pages->new(['template' => $template, 'parent' => 1, 'name' => "$name-other"]);
+			foreach(['configured' => $parent, 'unconfigured' => $other] as $key => $p) {
+				$u = $wire->pages->newPage(['template' => 'user', 'parent' => $p, 'name' => "$name-$key"]);
+				$u->addRole('guest');
+				$wire->pages->save($u);
+				$items[$key] = $u;
+			}
+			$items['page'] = $wire->pages->new(['template' => $template, 'parent' => $parent, 'name' => "$name-page"]);
+			$config->usersPageIDs = array_merge($previousUsersPageIDs, [$parent->id]);
+
+			$wire->users->setCurrentUser($admin);
+			$wire->wire('process', $wire->modules->get('ProcessPageList'));
+			$this->check('user administrator lacks page-sort on users parent', false, $admin->hasPermission('page-sort', $parent));
+			$this->check('user in users parent is editable', true, $items['configured']->editable());
+			$this->check('user in users parent is sortable', true, $items['configured']->sortable());
+			$this->check('user outside users parents is editable', true, $items['unconfigured']->editable());
+			$this->check('user outside users parents is not sortable', false, $items['unconfigured']->sortable());
+			$this->check('non-user page in users parent is editable', true, $items['page']->editable());
+			$this->check('non-user page in users parent is not sortable', false, $items['page']->sortable());
+			$role->removePermission('user-admin');
+			$role->save();
+			$this->check('user in users parent is not sortable without user-admin', false, $items['configured']->sortable());
+		} finally {
+			$config->usersPageIDs = $previousUsersPageIDs;
+			$wire->wire('process', $previousProcess);
+			$wire->users->setCurrentUser($superuser);
+			foreach($items as $item) {
+				if($item->id) $wire->pages->delete($item, true);
+			}
+			foreach([$parent, $other] as $p) {
+				if($p && $p->id) $wire->pages->delete($p, true);
+			}
+			if($template && $template->id) {
+				$group = $template->fieldgroup;
+				$wire->templates->delete($template);
+				$wire->fieldgroups->delete($group);
+			}
+			if($admin && $admin->id) $wire->users->delete($admin);
+			if($role && $role->id) $wire->roles->delete($role);
 			$wire->users->setCurrentUser($previousUser);
 		}
 	}
