@@ -3,6 +3,7 @@
 /** Tests the field administration boundary and legacy field configuration portability. */
 class WireTest_ProcessField extends WireTest {
 	public function execute() {
+		$this->testUncheckedConfigCheckbox();
 		$wire = $this->wire();
 		$previousUser = $wire->user;
 		$superuser = $wire->users->get($wire->config->superUserPageID);
@@ -80,5 +81,59 @@ class WireTest_ProcessField extends WireTest {
 			if($createdPermission && $permission && $permission->id) $wire->permissions->delete($permission);
 			$wire->users->setCurrentUser($previousUser);
 		}
+	}
+
+	/**
+	 * An unchecked config checkbox is stored as 0 so it does not revert to a checked default
+	 *
+	 * processwire/processwire-issues#1353
+	 *
+	 */
+	protected function testUncheckedConfigCheckbox() {
+		$wire = $this->wire();
+		$database = $wire->database;
+		$fields = $wire->fields;
+		$field = $wire->wire(new Field());
+		$field->type = $wire->fieldtypes->get('FieldtypeText');
+		$field->name = uniqid('wiretest_field_checkbox_');
+		$field->set('enabledByDefault', 1);
+		try {
+			$fields->save($field);
+			$wrapper = $wire->wire(new InputfieldWrapper());
+			$checkbox = $wire->modules->get('InputfieldCheckbox'); /** @var InputfieldCheckbox $checkbox */
+			$checkbox->attr('name', 'enabledByDefault');
+			$wrapper->add($checkbox);
+			$checkbox = $wire->modules->get('InputfieldCheckbox'); /** @var InputfieldCheckbox $checkbox */
+			$checkbox->attr('name', 'customUnchecked');
+			$checkbox->uncheckedValue = 'inactive';
+			$wrapper->add($checkbox);
+			$post = [];
+			$wrapper->processInput($wire->wire(new WireInputData($post)));
+			$process = $wire->wire(new WireTestable_ProcessField());
+			$process->saveInputfieldsForTest($field, $wrapper);
+			$this->check('unchecked config checkbox is set as 0', 0, $field->get('enabledByDefault'));
+			$this->check('custom unchecked value is kept', 'inactive', $field->get('customUnchecked'));
+			$fields->save($field);
+			$query = $database->prepare('SELECT data FROM fields WHERE id=:id');
+			$query->bindValue(':id', $field->id, \PDO::PARAM_INT);
+			$query->execute();
+			$data = json_decode((string) $query->fetchColumn(), true);
+			$query->closeCursor();
+			$this->check('unchecked config checkbox is stored', true, is_array($data) && array_key_exists('enabledByDefault', $data));
+			$this->check('and is stored as 0', 0, is_array($data) && isset($data['enabledByDefault']) ? $data['enabledByDefault'] : null);
+		} finally {
+			if($field->id) $fields->delete($field);
+		}
+	}
+}
+
+/**
+ * Exposes ProcessField::saveInputfields() for tests
+ *
+ */
+class WireTestable_ProcessField extends ProcessField {
+	public function saveInputfieldsForTest(Field $field, InputfieldWrapper $wrapper) {
+		$this->field = $field;
+		$this->saveInputfields($wrapper);
 	}
 }
