@@ -6,6 +6,47 @@ class WireTest_ProcessPageAdd extends WireTest {
 	public function execute() {
 		$this->testBookmarkLabels();
 		$this->testCreatePermission();
+		$this->testQuickAddCrossSite();
+	}
+
+	/**
+	 * Quick add (which creates a page from a GET request) asks for confirmation when the browser
+	 * reports that the request came from another site, and the confirmation needs the CSRF token
+	 *
+	 */
+	protected function testQuickAddCrossSite() {
+		$input = $this->wire()->input;
+		$csrf = $this->wire()->session->CSRF();
+		$process = $this->wire(new ProcessPageAdd());
+		$method = new \ReflectionMethod($process, 'quickAddRequestAllowed');
+		if(PHP_VERSION_ID < 80100) $method->setAccessible(true);
+		$server = $_SERVER;
+		$tokenName = $csrf->getTokenName();
+		try {
+			$_SERVER['REQUEST_METHOD'] = 'GET';
+			$cases = array('' => true, 'same-origin' => true, 'none' => true, 'same-site' => false, 'cross-site' => false, 'Cross-Site' => false);
+			foreach($cases as $value => $expected) {
+				if($value === '') {
+					unset($_SERVER['HTTP_SEC_FETCH_SITE']);
+				} else {
+					$_SERVER['HTTP_SEC_FETCH_SITE'] = $value;
+				}
+				$label = $value === '' ? 'no Sec-Fetch-Site header' : "Sec-Fetch-Site: $value";
+				$this->check("GET with $label: quick add " . ($expected ? "proceeds" : "asks for confirmation"), $expected, $method->invoke($process));
+			}
+			$_SERVER['HTTP_SEC_FETCH_SITE'] = 'cross-site';
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$input->post->set('submit_quick_add', 'Add page');
+			$this->check('confirmation POST without CSRF token is refused', false, $method->invoke($process));
+			$input->post->set($tokenName, 'invalid');
+			$this->check('confirmation POST with invalid CSRF token is refused', false, $method->invoke($process));
+			$input->post->set($tokenName, $csrf->getTokenValue());
+			$this->check('confirmation POST with CSRF token is allowed', true, $method->invoke($process));
+		} finally {
+			$_SERVER = $server;
+			$input->post->remove('submit_quick_add');
+			$input->post->remove($tokenName);
+		}
 	}
 
 	/**
