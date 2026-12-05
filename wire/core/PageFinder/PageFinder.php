@@ -3238,12 +3238,17 @@ class PageFinder extends Wire {
 				$op = '=';
 				$andor = 'OR';
 			}
-			$wheres[] = "(" . 
-				"pages.parent_id$op$parent_id " . 
-				"$andor pages.parent_id $in (" . 
-					"SELECT pages_id FROM pages_parents WHERE parents_id=$parent_id OR pages_id=$parent_id" . 
-				")" . 
-			")";
+			if($this->useRecursiveHasParent()) {
+				// walk the tree from pages.parent_id, so the result does not depend on the pages_parents table
+				$wheres[] = "pages.parent_id $in (" . $this->getHasParentRecursiveSQL($parent_id, $cnt) . ")";
+			} else {
+				$wheres[] = "(" . 
+					"pages.parent_id$op$parent_id " . 
+					"$andor pages.parent_id $in (" . 
+						"SELECT pages_id FROM pages_parents WHERE parents_id=$parent_id OR pages_id=$parent_id" . 
+					")" . 
+				")";
+			}
 		}
 		
 		$andor = $selector->operator == '!=' ? ' AND ' : ' OR ';
@@ -3267,6 +3272,45 @@ class PageFinder extends Wire {
 			")"
 		); 
 		*/
+	}
+
+	/**
+	 * Use a recursive query for has_parent rather than the pages_parents table?
+	 * 
+	 * True when the database supports recursive common table expressions (MySQL 8.0+, MariaDB 10.2+, 
+	 * SQLite, PostgreSQL). Otherwise has_parent uses the pages_parents table, as before. 
+	 * 
+	 * @return bool
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function useRecursiveHasParent() {
+		return $this->wire()->database->dialect()->supportsRecursiveCte();
+	}
+
+	/**
+	 * Get a subquery that returns the given parent and all of its descendants that have children
+	 * 
+	 * Matching `pages.parent_id` against these IDs gives every page below the parent. Pages without 
+	 * children can't be the parent of anything, so the walk skips them, which keeps the recursion 
+	 * small on large branches. 
+	 * 
+	 * @param int $parent_id
+	 * @param int $n Number to make the CTE name unique within the query
+	 * @return string
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function getHasParentRecursiveSQL($parent_id, $n) {
+		$parent_id = (int) $parent_id;
+		$cte = 'pw_has_parent' . (int) $n;
+		return 
+			"WITH RECURSIVE $cte(id) AS (" . 
+				"SELECT id FROM pages WHERE id=$parent_id " . 
+				"UNION ALL " . 
+				"SELECT p.id FROM pages AS p JOIN $cte ON p.parent_id=$cte.id " . 
+				"WHERE EXISTS (SELECT 1 FROM pages AS c WHERE c.parent_id=p.id)" . 
+			") SELECT id FROM $cte";
 	}
 
 	/**
