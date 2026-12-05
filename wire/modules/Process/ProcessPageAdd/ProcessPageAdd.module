@@ -587,6 +587,7 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		if($this->template && $this->parent) {
 			// determine whether quick-add can be used
 			if(strlen($this->parent->template->childNameFormat) || $input->get('name_format')) {
+				if(!$this->quickAddRequestAllowed()) return $this->renderQuickAddConfirm($this->parent, $this->template);
 				$this->processQuickAdd($this->parent, $this->template);
 			}
 		}
@@ -1151,6 +1152,66 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 				$this->error($e->getMessage()); 
 			}
 		}
+	}
+
+	/**
+	 * Is the current request allowed to perform a 'quick add'?
+	 *
+	 * Quick add creates a page from a GET request, so it is not performed when the browser
+	 * reports (with the Sec-Fetch-Site header) that the request came from another site.
+	 * The user is asked to confirm instead, which submits a POST with the CSRF token.
+	 *
+	 * @return bool
+	 * @since 3.0.279
+	 *
+	 */
+	protected function quickAddRequestAllowed() {
+		$input = $this->wire()->input;
+		if($input->requestMethod('POST') && $input->post('submit_quick_add')) {
+			return $this->wire()->session->CSRF()->hasValidToken();
+		}
+		$site = isset($_SERVER['HTTP_SEC_FETCH_SITE']) ? strtolower($_SERVER['HTTP_SEC_FETCH_SITE']) : '';
+		// blank: browser does not send the header, none: typed URL or bookmark
+		return $site === '' || $site === 'same-origin' || $site === 'none';
+	}
+
+	/**
+	 * Render a form asking the user to confirm a 'quick add' requested from another site
+	 *
+	 * @param Page $parent
+	 * @param Template $template
+	 * @return string
+	 * @since 3.0.279
+	 *
+	 */
+	protected function renderQuickAddConfirm(Page $parent, Template $template) {
+		$modules = $this->wire()->modules;
+		$sanitizer = $this->wire()->sanitizer;
+		$queryString = $this->wire()->input->queryString();
+
+		/** @var InputfieldForm $form */
+		$form = $modules->get('InputfieldForm');
+		$form->attr('id', 'ProcessPageAddQuickConfirm');
+		$form->attr('method', 'post');
+		$form->attr('action', './' . (strlen($queryString) ? "?$queryString" : '')); // attribute is entity encoded at render
+
+		/** @var InputfieldMarkup $f */
+		$f = $modules->get('InputfieldMarkup');
+		$f->label = $this->_('Add New');
+		$f->icon = 'plus-circle';
+		$f->value = '<p>' . $sanitizer->entities(sprintf(
+			$this->_('Add a new page using template “%1$s” under “%2$s”?'),
+			$template->getLabel(), $parent->get('title|name')
+		)) . '</p>';
+		$form->add($f);
+
+		/** @var InputfieldSubmit $f */
+		$f = $modules->get('InputfieldSubmit');
+		$f->attr('name', 'submit_quick_add');
+		$f->attr('value', $this->_('Add page'));
+		$form->add($f);
+
+		return $form->render();
 	}
 
 	/**
