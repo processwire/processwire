@@ -142,7 +142,7 @@ if($useDarkModeSwitcher) {
 	});
 	
 	$setDarkMode = $input->post('set_admin_dark_mode');
-	if($setDarkMode !== null && $config->ajax && $page->process == 'ProcessHome') {
+	if($setDarkMode !== null && $config->ajax && $page->id == $config->adminRootPageID) {
 		$setDarkMode = (int) $setDarkMode;
 		if($setDarkMode === 0 || $setDarkMode === 1 || $setDarkMode === -1) {
 			$user->meta('adminDarkMode', (int) $setDarkMode);
