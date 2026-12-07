@@ -4071,6 +4071,13 @@ input:not([type="submit"]):not([type="file"]):not([type="checkbox"]):not(
 	z-index: 98;
 }
 
+/* TinyMCE fullscreen: remove Inputfield stacking contexts so the editor can cover the admin */
+body.tox-fullscreen .Inputfield > .InputfieldHeader,
+body.tox-fullscreen .Inputfield > .InputfieldContent,
+.pw body.tox-fullscreen .Inputfields .Inputfield.InputfieldRepeaterItem > .InputfieldContent {
+	z-index: auto;
+}
+
 body .tox.tox-tinymce-inline .tox-editor-container {
 	overflow: visible !important;
 }
