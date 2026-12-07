@@ -46,6 +46,40 @@ class WireTest_FieldtypeText extends WireTest {
 			}
 			$this->li("Selector passed: $selector");
 		}
+
+		$this->testSaveNewFieldWithoutPage();
+	}
+
+	/**
+	 * Creating a field when there is no current page (i.e. some CLI scripts) does not warn
+	 *
+	 * processwire/processwire-issues#2387
+	 *
+	 */
+	protected function testSaveNewFieldWithoutPage() {
+		$wire = $this->wire();
+		$fields = $wire->fields;
+		$currentPage = $wire->page;
+		$warnings = [];
+		$fieldId = 0;
+		$field = $wire->wire(new Field());
+		$field->type = $wire->modules->get('FieldtypeText');
+		$field->name = uniqid('wire_test_text_nopage_');
+		set_error_handler(function($errno, $errstr, $errfile) use(&$warnings) {
+			if(strpos($errfile, 'FieldtypeText') !== false) $warnings[] = $errstr;
+			return false;
+		}, E_WARNING | E_NOTICE);
+		try {
+			$wire->fuel()->set('page', null);
+			$fields->save($field);
+			$fieldId = $field->id;
+		} finally {
+			restore_error_handler();
+			$wire->fuel()->set('page', $currentPage);
+			if($field->id) $fields->delete($field);
+		}
+		$this->check('new field saved without current page', true, $fieldId > 0);
+		$this->check('no warnings when saving field without current page', [], $warnings);
 	}
 
 	protected function ensureField() {

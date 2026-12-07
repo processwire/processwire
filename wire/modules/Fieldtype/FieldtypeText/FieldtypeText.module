@@ -5,7 +5,7 @@
  *
  * Basic Field that stores text, typically a single line. 
  *
- * ProcessWire 3.x, Copyright 2023 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  *
  *
@@ -188,7 +188,8 @@ class FieldtypeText extends Fieldtype {
 	 */
 	public function ___saveFieldReady(Field $field) {
 		parent::___saveFieldReady($field);
-		if(!$field->id && $this->allowTextFormatters() && $this->wire()->page->process == 'ProcessField') {
+		$page = $this->wire()->page; // null when there is no current page, i.e. some CLI/bootstrap scripts
+		if(!$field->id && $this->allowTextFormatters() && $page && $page->process == 'ProcessField') {
 			// default Textformatter for newly created fields in ProcessField
 			$value = $field->get('textformatters');
 			if(!is_array($value) || !count($value)) {
