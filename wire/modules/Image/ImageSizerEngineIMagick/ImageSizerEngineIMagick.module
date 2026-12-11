@@ -310,6 +310,8 @@ class ImageSizerEngineIMagick extends ImageSizerEngine {
 				try {
 					$this->im->setImageRenderingIntent(\Imagick::RENDERINGINTENT_PERCEPTUAL);
 					$this->im->profileImage('icc', $srgbBlob);
+					// save with the converted type, as the source type (i.e. CMYK) would convert it back
+					$this->imageType = $this->im->getImageType();
 				} catch(\Exception $e) {
 					$srgbDisabled = true;
 					$this->wire()->log->save('imagesizer',

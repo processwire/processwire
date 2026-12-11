@@ -46,6 +46,7 @@ class WireTest_ImageSizerEngineIMagick extends WireTest {
 		$this->testResizeWithoutSRGBOption();
 		$this->testSRGBOptionWithoutProfile();
 		$this->testSRGBOptionWithICCProfile();
+		$this->testSRGBOptionWithCMYKProfile();
 		$this->testOptionalWideGamutFixture();
 	}
 
@@ -164,6 +165,54 @@ class WireTest_ImageSizerEngineIMagick extends WireTest {
 		$outFile = $this->resizeImage($srcFile, array('sRGB' => true), 'icc-srgb');
 		$this->check('sRGB option with ICC profile resizes image', array(20, 20), $this->imageSize($outFile));
 		$this->check('sRGB option strips ICC profile after conversion', false, array_key_exists('icc', $this->imageProfiles($outFile)));
+	}
+
+	/**
+	 * A tagged CMYK JPEG converted to sRGB is saved as sRGB rather than converted back to CMYK
+	 *
+	 * processwire/processwire-issues#2391
+	 *
+	 */
+	protected function testSRGBOptionWithCMYKProfile() {
+		$cmykProfile = '';
+		foreach([
+			'/System/Library/ColorSync/Profiles/Generic CMYK Profile.icc', // macOS
+			'/usr/share/color/icc/ghostscript/default_cmyk.icc', // Linux with Ghostscript
+		] as $file) {
+			if(is_file($file)) {
+				$cmykProfile = $file;
+				break;
+			}
+		}
+		if(!$cmykProfile) {
+			$this->ok('No CMYK ICC profile found on this system, skipping CMYK sRGB conversion check');
+			return;
+		}
+
+		$srcFile = $this->testDir . 'cmyk-source.jpg';
+		$im = new \Imagick();
+		$im->newImage(40, 40, new \ImagickPixel('cmyk(10%,70%,40%,20%)'), 'jpeg');
+		$im->setImageColorspace(\Imagick::COLORSPACE_CMYK);
+		$im->profileImage('icc', file_get_contents($cmykProfile));
+		$im->writeImage($srcFile);
+		$im->clear();
+
+		// only meaningful where Imagick can convert between ICC profiles (LCMS delegate)
+		$im = new \Imagick($srcFile);
+		$im->profileImage('icc', file_get_contents($this->srgbProfile));
+		$canConvert = $im->getImageColorspace() !== \Imagick::COLORSPACE_CMYK;
+		$im->clear();
+		if(!$canConvert) {
+			$this->ok('Imagick cannot convert ICC profiles here (LCMS delegate missing?), skipping CMYK sRGB conversion check');
+			return;
+		}
+
+		$outFile = $this->resizeImage($srcFile, array('sRGB' => true), 'cmyk-srgb');
+		$im = new \Imagick($outFile);
+		$colorspace = $im->getImageColorspace();
+		$im->clear();
+		$this->check('CMYK JPEG converted with sRGB option is saved as sRGB', \Imagick::COLORSPACE_SRGB, $colorspace);
+		$this->check('CMYK JPEG converted with sRGB option has 3 channels', 3, getimagesize($outFile)['channels']);
 	}
 
 	protected function testOptionalWideGamutFixture() {
