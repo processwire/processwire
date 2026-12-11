@@ -41,6 +41,7 @@ class WireTest_WireHttp extends WireTest {
 		$this->testError();
 		$this->testValidateURL();
 		$this->testDownload();
+		$this->testDownloadTimeout();
 		$this->testGetJSON();
 		$this->testSendOptions();
 		$this->testLastSendType();
@@ -424,6 +425,55 @@ class WireTest_WireHttp extends WireTest {
 			$threw = true;
 		}
 		$this->check('download() throws WireException on invalid URL', true, $threw);
+	}
+
+	/**
+	 * download() and socket requests give up at the timeout when a host accepts the connection but never responds
+	 *
+	 * processwire/processwire-issues#2393
+	 *
+	 */
+	protected function testDownloadTimeout() {
+		// a listening socket that is never accepted: connections succeed, but nothing ever responds
+		$server = @stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+		if(!$server) {
+			$this->ok("Unable to create local test server ($errstr), skipping download timeout checks");
+			return;
+		}
+		$url = 'http://' . stream_socket_get_name($server, false) . '/file.jpg';
+		$toFile = $this->testFile . '-timeout';
+		$timeout = 1;
+		$tests = [
+			'default methods' => [], // tries curl first, and must not fall back to others after it times out
+			'socket' => ['use' => 'socket'],
+			'fopen' => ['use' => 'fopen'],
+		];
+		foreach($tests as $label => $options) {
+			$http = $this->newHttp();
+			$http->setTimeout($timeout);
+			$threw = false;
+			$t = microtime(true);
+			try {
+				$http->download($url, $toFile, $options);
+			} catch(WireException $e) {
+				$threw = true;
+			}
+			$elapsed = microtime(true) - $t;
+			$this->check("download() with $label throws on timeout", true, $threw);
+			$this->check("download() with $label gives up at the timeout", true, $elapsed < $timeout + 0.5);
+			$this->check("download() with $label leaves no file", false, is_file($toFile));
+		}
+
+		// socket requests through send() are bounded by the timeout too
+		$http = $this->newHttp();
+		$http->setTimeout($timeout);
+		$t = microtime(true);
+		$result = $http->get($url, [], ['use' => 'socket']);
+		$elapsed = microtime(true) - $t;
+		$this->check('get() with socket returns false on timeout', false, $result);
+		$this->check('get() with socket gives up at the timeout', true, $elapsed < $timeout + 0.5);
+
+		fclose($server);
 	}
 
 	protected function testGetJSON() {

@@ -993,18 +993,37 @@ class WireHttp extends Wire {
 		$response = '';
 		$errno = '';
 		$errstr = '';
+		$timedOut = false;
+		$deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0; // timeout applies to the whole request, not each read
 
 		set_error_handler(array($this, '_errorHandler'));
 		if(false !== ($fs = fsockopen($scheme . $host, $port, $errno, $errstr, $timeout))) {
 			fwrite($fs, "$request\r\n$content");
 			while(!feof($fs)) {
-				// get 1 tcp-ip packet per iteration
-				$response .= fgets($fs, 1160); 
+				if($deadline) {
+					$timeLeft = $deadline - microtime(true);
+					if($timeLeft < 0.001) {
+						$timedOut = true;
+						break;
+					}
+					stream_set_timeout($fs, (int) $timeLeft, (int) (($timeLeft - (int) $timeLeft) * 1000000));
+				}
+				// fread() rather than fgets() since fgets() waits for a newline
+				$response .= fread($fs, 8192);
+				$meta = stream_get_meta_data($fs);
+				if(!empty($meta['timed_out'])) {
+					$timedOut = true;
+					break;
+				}
 			}
 			fclose($fs);
 		}
 		restore_error_handler();
-		if(strlen($errstr)) $this->error[] = $errno . ': ' . $errstr; 
+		if(strlen($errstr)) $this->error[] = $errno . ': ' . $errstr;
+		if($timedOut) {
+			$this->error[] = sprintf($this->_('timed out after %s seconds'), round($timeout, 2));
+			return false;
+		}
 	
 		// skip past the headers in the response, so that it is consistent with 
 		// the results returned by the regular send() method
@@ -1024,6 +1043,13 @@ class WireHttp extends Wire {
 					$location = $matches[1] . '/' . ltrim($location, '/');
 				}
 				$options['_redirectLevel'] = $level + 1;
+				if($deadline) {
+					$options['timeout'] = $deadline - microtime(true); // remaining time
+					if($options['timeout'] < 0.001) {
+						$this->error[] = sprintf($this->_('timed out after %s seconds'), round($timeout, 2));
+						return false;
+					}
+				}
 				return $this->sendSocket($location, $method, $options);
 			}
 		}
@@ -1035,16 +1061,17 @@ class WireHttp extends Wire {
 	/**
 	 * Download a file from a URL and save it locally
 	 * 
-	 * First it will attempt to use CURL. If that fails, it will try `fopen()`, 
-	 * unless you specify the `use` option in `$options`.
+	 * First it will attempt to use CURL. If that fails, it will try `fopen()`, and then sockets,
+	 * unless you specify the `use` option in `$options`. The timeout applies to the whole download,
+	 * so it does not try another method after one has timed out.
 	 * 
 	 * #pw-group-files
 	 * 
 	 * @param string $fromURL URL of file you want to download.
 	 * @param string $toFile Filename you want to save it to (including full path).
 	 * @param array $options Optional options array for PHP's stream_context_create(), plus these optional options: 
-	 * 	- `use` or `useMethod` (string): Specify "curl", "fopen" or "socket" to force a specific method (default=auto-detect).
-	 * 	- `timeout` (float): Number of seconds till timeout or omit to use previously set timeout setting or default. 
+	 * 	- `use` or `useMethod` (string): Specify "curl", "fopen" or "socket" to force a specific method, with no fallback to others (default=auto-detect).
+	 * 	- `timeout` (float): Number of seconds till timeout for the whole download, or omit to use previously set timeout setting or default.
 	 *  - `fopen_bufferSize' (int): Buffer size (bytes) or 0 to disable buffer, used only by fopen method (default=1048576) 3.0.222+
 	 * @return string Filename that was downloaded (including full path).
 	 * @throws WireException All error conditions throw exceptions.
@@ -1077,7 +1104,10 @@ class WireHttp extends Wire {
 			$options['use'] = $options['useMethod'];
 		}
 		
-		if(isset($options['use'])) {
+		$deadline = $options['timeout'] > 0 ? microtime(true) + (float) $options['timeout'] : 0.0;
+		$forceMethod = isset($options['use']);
+
+		if($forceMethod) {
 			$useMethod = $options['use'];
 			unset($options['use']);
 			if(!in_array($useMethod, $allowMethods)) throw new WireException("Unrecognized useMethod: $useMethod"); 
@@ -1096,8 +1126,8 @@ class WireHttp extends Wire {
 			$fp = $this->openWritableFile($toFile);
 			$triedMethods[] = 'curl';
 			$result = $this->downloadCURL($fromURL, $fp, $options);
-			if($result === false && !$this->httpCode) {
-				$useMethod = $this->hasFopen ? 'fopen' : 'socket'; 
+			if($result === false && !$this->httpCode && !$forceMethod && $this->downloadTimeLeft($deadline, $options)) {
+				$useMethod = $this->hasFopen ? 'fopen' : 'socket';
 			}	
 		}
 		
@@ -1110,7 +1140,9 @@ class WireHttp extends Wire {
 			} else {
 				$fp = $this->openWritableFile($toFile, $fp);
 				$result = $this->downloadFopen($fromURL, $fp, $options);
-				if($result === false && !$this->httpCode) $useMethod = 'socket'; 
+				if($result === false && !$this->httpCode && !$forceMethod && $this->downloadTimeLeft($deadline, $options)) {
+					$useMethod = 'socket';
+				}
 			}
 		}
 	
@@ -1136,6 +1168,24 @@ class WireHttp extends Wire {
 		$this->wire()->files->chmod($toFile);
 		
 		return $toFile;
+	}
+
+	/**
+	 * Is there enough time left before the download deadline to try another method?
+	 *
+	 * If so, the `timeout` in the given options is reduced to the time left.
+	 *
+	 * @param float $deadline Deadline as a microtime, or 0 for none
+	 * @param array $options Download options
+	 * @return bool
+	 *
+	 */
+	protected function downloadTimeLeft($deadline, array &$options) {
+		if(!$deadline) return true;
+		$timeLeft = $deadline - microtime(true);
+		if($timeLeft < 0.1) return false;
+		$options['timeout'] = $timeLeft;
+		return true;
 	}
 
 	/**
@@ -1232,21 +1282,48 @@ class WireHttp extends Wire {
 		// download the file
 		set_error_handler(array($this, '_errorHandler'));
 		$result = false;
+		$timeout = isset($options['timeout']) ? (float) $options['timeout'] : 0.0;
+		$deadline = $timeout > 0 ? microtime(true) + $timeout : 0.0; // timeout applies to the whole download
+		$timedOut = false;
 		
 		if($bufferSize > 0) {
 			// download in chunks
 			$fpRemote = @fopen($fromURL, 'rb', false, $context);
 			if($fpRemote !== false) {
+				$result = true;
 				while(!feof($fpRemote)) {
+					if($deadline) {
+						$timeLeft = $deadline - microtime(true);
+						if($timeLeft < 0.001) {
+							$timedOut = true;
+							break;
+						}
+						stream_set_timeout($fpRemote, (int) $timeLeft, (int) (($timeLeft - (int) $timeLeft) * 1000000));
+					}
 					$data = fread($fpRemote, $bufferSize);
-					fwrite($fp, $data);
+					if($data !== false) fwrite($fp, $data);
+					$meta = stream_get_meta_data($fpRemote);
+					if(!empty($meta['timed_out'])) {
+						$timedOut = true;
+						break;
+					}
 				}
 				fclose($fpRemote);
-				$result = true;
+				if($timedOut) $result = false;
+			} else if($deadline && microtime(true) >= $deadline) {
+				$timedOut = true; // fopen() used the whole timeout waiting for a response
 			}
 		} 
 		
-		if($result === false) {
+		if($timedOut) {
+			$this->error[] = sprintf($this->_('timed out after %s seconds'), round($timeout, 2));
+
+		} else if($result === false) {
+			if($deadline) {
+				// remaining time for the second attempt
+				$timeLeft = max(0.001, $deadline - microtime(true));
+				stream_context_set_option($context, 'http', 'timeout', $timeLeft);
+			}
 			// download all at once
 			$content = file_get_contents($fromURL, false, $context);
 			if($content === false) {
@@ -1286,7 +1363,7 @@ class WireHttp extends Wire {
 	
 		// download the file
 		$content = $this->sendSocket($fromURL, 'GET', $options);
-		fwrite($fp, $content);
+		if(is_string($content)) fwrite($fp, $content);
 		if(empty($content) && !count($this->error)) $this->error[] = 'no data received'; 
 		return count($this->error) ? false : true; 
 	}
