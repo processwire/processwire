@@ -48,7 +48,7 @@ class InputfieldEmail extends InputfieldText {
 	 */
 	public function ___render() {
 		
-		if(!$this->label || $this->label === $this->attr('name')) {
+		if(!strlen((string) $this->getSetting('label'))) { // label property falls back to name
 			$this->label = $this->_('E-Mail'); // label headline when no default specified
 		}
 		

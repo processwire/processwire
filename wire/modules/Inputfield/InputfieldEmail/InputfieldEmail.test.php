@@ -111,5 +111,15 @@ class WireTest_InputfieldEmail extends WireTest {
 		$this->check('render confirm input uses confirm name', 'name="_contact_email_confirm"', $html, '*=');
 		$this->check('render confirm input uses confirm label placeholder', 'placeholder="Re-enter email"', $html, '*=');
 		$this->check('render confirm input uses confirm aria label', 'aria-label="Re-enter email"', $html, '*=');
+
+		// processwire/processwire-issues#2394
+		$f = $this->newInputfield('email');
+		$f->label = '';
+		$f->render();
+		$this->check('render uses default label when none set', 'E-Mail', $f->label);
+		$f = $this->newInputfield('email');
+		$f->label = 'email';
+		$f->render();
+		$this->check('render keeps a label that matches the field name', 'email', $f->label);
 	}
 }
