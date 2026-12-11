@@ -70,6 +70,7 @@ return [ // please keep alphabetical A-Z
 	'WireApiDocs' => 'Tools>',
 	'WireCacheDatabase' => 'WireCache/',
 	'WireCacheInterface' => 'WireCache/',
+	'WireCliRequest' => 'Tools>',
 	'WireDatabaseBackup' => 'WireDatabase/',
 	'WireDatabaseSchemaLog' => 'WireDatabase/',
 	'WireDatabaseSchemaReplay' => 'WireDatabase/',

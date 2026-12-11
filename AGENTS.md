@@ -197,6 +197,25 @@ php index.php docs method <class> <method>   # details for a single method (JSON
 Commands return JSON by default. Append `-text` to any command name for plain text output,
 e.g. `php index.php docs list-text` or `php index.php docs get-text Pages`.
 
+### Testing a URL via CLI
+
+To see what a visitor gets for a URL (status, headers, body, cookies, PHP errors) without
+a web server, run it as a web request. A URL with a leading slash is as a browser would
+request it; without one it is relative to the installation root:
+
+```
+php index.php request /about/                          # status, headers and body
+php index.php request about/                           # same, relative to installation root
+php index.php request id=1234                          # request a page by ID
+php index.php request id=1234 --user=name              # request as a logged-in user
+php index.php request '/search/?q=hello' --json        # everything as JSON
+php index.php request /contact/ --data='name=Bob' --follow --cookie='wire=abc123'
+php index.php request                                  # all options
+```
+
+Requests are real: a POST saves data and sends email as it would from a browser.
+See `php index.php docs get WireCliRequest` for details.
+
 ### Writing API.md files and tests
 
 When documenting a class or module that doesn't yet have an API.md, see the

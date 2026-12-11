@@ -838,6 +838,7 @@ class ProcessWire extends Wire {
 		if(!empty($_SERVER['argv']) && php_sapi_name() === 'cli') {
 			$cli = new ProcessWireCli($this);
 			$cli->addCli('docs', 'WireApiDocs', 'ProcessWire API docs');
+			$cli->addCli('request', 'WireCliRequest', 'Run a URL as a web request');
 			$cli->execute();
 		}
 	}
