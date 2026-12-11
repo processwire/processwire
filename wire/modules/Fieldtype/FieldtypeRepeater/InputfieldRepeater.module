@@ -5,7 +5,7 @@
  *
  * Maintains a collection of fields that are repeated for any number of times.
  *
- * ProcessWire 3.x, Copyright 2025 by Ryan Cramer
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
  * https://processwire.com
  * 
  * @property int $repeaterMaxItems Maximum repeater items or 0 for no max (default=0)
@@ -264,7 +264,12 @@ class InputfieldRepeater extends Inputfield implements InputfieldItemList {
 		$fields = $this->wire()->fields;
 		$items = $this->attr('value');
 		$item = wireCount($items) ? $items->first() : null;
-		
+
+		// a ready page is only reused when it is in the value, which is always empty when the page
+		// does not have the field (i.e. a RepeaterMatrix item type that doesn't use it), so in that
+		// case one would be created on every request
+		$allowReadyPage = $this->field && $this->page && $this->page->id && $this->page->hasField($this->field);
+
 		$templateId = $this->field ? (int) $this->field->get('template_id') : 0;
 		$template = $templateId ? $this->wire()->templates->get($templateId) : null;
 		$fieldgroup = $template ? $template->fieldgroup : null;
@@ -277,7 +282,7 @@ class InputfieldRepeater extends Inputfield implements InputfieldItemList {
 			$fieldContext = $fieldgroup && $fieldgroup->hasFieldContext($field) ? $fieldgroup->getFieldContext($field) : $field;
 			$fieldtype = $field->type;
 			
-			if(!$item && $fieldtype instanceof FieldtypeFile) {
+			if(!$item && $allowReadyPage && $fieldtype instanceof FieldtypeFile) {
 				// repeater has no items yet and this is a file or image field
 				if($fieldtype->getFieldsTemplate($field)) {
 					// if it has custom fields, it needs a real example rather than $this->page substitute

@@ -24,6 +24,7 @@ class WireTest_FieldtypeRepeater extends WireTest {
 		// run before any test deletes a page, which prevents repeater page parents from being created until
 		// a new repeater item is requested (FieldtypeRepeater::deletePageField property)
 		$this->testImportEmpty($fields->get($name));
+		$this->testPreloadWithoutField();
 
 		$page->of(false);
 		foreach($page->get($name) as $item) {
@@ -618,6 +619,89 @@ class WireTest_FieldtypeRepeater extends WireTest {
 			
 		} finally {
 			foreach($owners as $owner) $pages->delete($owner, true);
+		}
+	}
+
+	/**
+	 * Preloading assets for a page that doesn't have the repeater field doesn't create ready pages
+	 *
+	 * For instance a nested repeater in a RepeaterMatrix item whose type doesn't use it, when the
+	 * repeater contains a file field with custom fields. processwire/processwire-issues#2392
+	 *
+	 */
+	protected function testPreloadWithoutField() {
+		$wire = $this->wire();
+		$fields = $wire->fields;
+		$templates = $wire->templates;
+		$pages = $wire->pages;
+		$modules = $wire->modules;
+		$suffix = substr(md5(uniqid('', true)), 0, 8);
+		$repeaterField = null;
+		$imageField = null;
+		$customTemplate = null;
+
+		try {
+			// image field with custom fields
+			$imageField = $wire->wire(new Field());
+			$imageField->type = $modules->get('FieldtypeImage');
+			$imageField->name = WireTests::fieldPrefix . "preload_images_$suffix";
+			$fields->save($imageField);
+			$customFieldgroup = $wire->wire(new Fieldgroup());
+			$customFieldgroup->name = 'field-' . $imageField->name;
+			$customFieldgroup->add($fields->get($this->subFieldName));
+			$customFieldgroup->save();
+			$customTemplate = $wire->wire(new Template());
+			$customTemplate->name = $customFieldgroup->name;
+			$customTemplate->fieldgroup = $customFieldgroup;
+			$customTemplate->save();
+			$this->check('image field has custom fields', true, $imageField->type->getFieldsTemplate($imageField) instanceof Template);
+
+			// repeater field containing it, which no template uses
+			$repeaterField = $wire->wire(new RepeaterField());
+			$repeaterField->type = $modules->get('FieldtypeRepeater');
+			$repeaterField->name = WireTests::fieldPrefix . "preload_repeater_$suffix";
+			$fields->save($repeaterField);
+			$repeaterTemplate = $repeaterField->type->_getRepeaterTemplate($repeaterField);
+			$repeaterTemplate->fieldgroup->add($imageField);
+			$repeaterTemplate->fieldgroup->save();
+			$repeaterField->repeaterFields = [ $imageField->id ];
+			$fields->save($repeaterField);
+
+			$page = $this->getTestPage();
+			$this->check('test page does not have the repeater field', false, $page->hasField($repeaterField));
+			$countBefore = $pages->count('include=all');
+			for($n = 0; $n < 2; $n++) {
+				$inputfield = $repeaterField->getInputfield($page);
+				$inputfield->renderReady();
+			}
+			$this->check('preloading for a page without the field creates no pages', $countBefore, $pages->count('include=all'));
+
+		} finally {
+			if($repeaterField && $repeaterField->id) {
+				$this->getTestPage()->offsetUnset($repeaterField->name); // value set by getInputfield()
+				// any for-page parents must lose system status for the field's pages to be deletable
+				$parentId = (int) $repeaterField->get('parent_id');
+				$children = $parentId ? $pages->find("parent_id=$parentId, include=all") : [];
+				foreach($children as $p) {
+					$p->addStatus(Page::statusSystemOverride);
+					$p->removeStatus(Page::statusSystem);
+					$p->save();
+				}
+				// removes the repeater's template, fieldgroup and its pages
+				$fieldtype = $repeaterField->type;
+				$repeaterTemplate = $fieldtype->_getRepeaterTemplate($repeaterField);
+				if($imageField && $repeaterTemplate) {
+					$repeaterTemplate->fieldgroup->remove($imageField);
+					$repeaterTemplate->fieldgroup->save();
+				}
+				$fields->delete($repeaterField);
+			}
+			if($imageField && $imageField->id) $fields->delete($imageField);
+			if($customTemplate && $customTemplate->id) {
+				$customFieldgroup = $customTemplate->fieldgroup;
+				$templates->delete($customTemplate);
+				$wire->fieldgroups->delete($customFieldgroup);
+			}
 		}
 	}
 
