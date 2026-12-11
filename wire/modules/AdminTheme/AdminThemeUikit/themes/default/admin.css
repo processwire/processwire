@@ -3214,8 +3214,7 @@ body.AdminThemeReno
 
 .Inputfield > .InputfieldHeader,
 .Inputfield > .InputfieldContent {
-	position: relative;
-	z-index: 2;
+	position: relative; /* no z-index, which would trap popovers in a field (processwire-issues#2390) */
 }
 
 .pw .InputfieldWrapper {
@@ -3993,7 +3992,6 @@ input:not([type="submit"]):not([type="file"]):not([type="checkbox"]):not(
 
 .pw .Inputfields .Inputfield.InputfieldRepeaterItem > .InputfieldContent {
 	position: relative;
-	z-index: 2;
 }
 
 .pw .Inputfields .InputfieldRepeater .InputfieldContent .InputfieldRepeaterItem > .InputfieldHeader,
@@ -4069,13 +4067,6 @@ input:not([type="submit"]):not([type="file"]):not([type="checkbox"]):not(
 
 .tox.tox-tinymce-inline {
 	z-index: 98;
-}
-
-/* TinyMCE fullscreen: remove Inputfield stacking contexts so the editor can cover the admin */
-body.tox-fullscreen .Inputfield > .InputfieldHeader,
-body.tox-fullscreen .Inputfield > .InputfieldContent,
-.pw body.tox-fullscreen .Inputfields .Inputfield.InputfieldRepeaterItem > .InputfieldContent {
-	z-index: auto;
 }
 
 body .tox.tox-tinymce-inline .tox-editor-container {
