@@ -595,6 +595,7 @@ class ProcessField extends Process implements ConfigurableModule {
 		} else if($saveTag) {
 			// save tag
 			
+			$this->wire()->session->CSRF->validate();
 			$tagFields = $sanitizer->names($input->post('tag_fields'));
 			if(!is_array($tagFields)) $tagFields = array();
 			$renameTag = $sanitizer->words($input->post->text('rename_tag'), array('separator' => '-')); 

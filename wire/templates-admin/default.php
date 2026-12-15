@@ -109,7 +109,7 @@ if(!$browserTitle) $browserTitle = __(strip_tags($page->get('title|name')), __FI
 
 </head>
 <body<?php if($bodyClass) echo " class='$bodyClass'"; ?>>
-	<p id='bgtitle'><?php echo __($page->parent->title, __FILE__); ?></p>
+	<p id='bgtitle'><?php echo $sanitizer->entities1(__($page->parent->title, __FILE__)); ?></p>
 	<div id="masthead" class="masthead">
 		<div class="container">
 			<a id='logo' href='<?php echo $config->urls->admin?>'><img src="<?php echo $config->urls->adminTemplates?>styles/images/logo.gif" alt="ProcessWire" /></a>
@@ -122,7 +122,7 @@ if(!$browserTitle) $browserTitle = __(strip_tags($page->get('title|name')), __FI
 
 			<ul id='breadcrumb' class='nav'><?php
 				foreach($this->wire('breadcrumbs') as $breadcrumb) {
-					$title = __($breadcrumb->title, __FILE__); 
+					$title = $sanitizer->entities1(__($breadcrumb->title, __FILE__)); 
 					echo "\n\t\t\t\t<li><a href='{$breadcrumb->url}'>{$title}</a> &gt;</li>";
 				}
 				?>

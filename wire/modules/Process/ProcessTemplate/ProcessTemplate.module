@@ -3779,6 +3779,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 
 		} else if($saveTag) {
 			// save tag
+			$this->wire()->session->CSRF->validate();
 			$tagTemplates = $sanitizer->names($input->post('tag_templates'));
 			$renameTag = $sanitizer->word($input->post->text('rename_tag'), array('separator' => '-'));
 			$isCollapsed = (int) $input->post('tag_collapsed');

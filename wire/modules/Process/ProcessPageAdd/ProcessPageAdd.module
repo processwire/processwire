@@ -1462,6 +1462,7 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$modules = $this->wire()->modules;
 		
 		if(is_array($input->post('shortcutSort')) && $user->isSuperuser()) {
+			$this->wire()->session->CSRF->validate();
 			$data = $modules->getConfig($this);	
 			$data['shortcutSort'] = $input->post->intArray('shortcutSort'); 
 			$modules->saveConfig($this, $data);
