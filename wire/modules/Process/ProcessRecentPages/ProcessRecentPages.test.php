@@ -37,7 +37,7 @@ class WireTest_ProcessRecentPages extends WireTest {
 			$parent->save();
 			$child = $wire->pages->newPage([ 'template' => $template, 'parent' => $parent, 'name' => 'child', 'title' => 'Child' ]);
 			$child->save();
-			$this->check('fixture parent title is stored as entered', $title, $wire->pages->getFresh($parent->id)->getUnformatted('title'));
+			$this->check('fixture parent title is stored as entered', $title, (string) $wire->pages->getFresh($parent->id)->getUnformatted('title'));
 
 			/** @var ProcessRecentPages $module */
 			$module = $wire->modules->getModule('ProcessRecentPages', [ 'noInit' => true ]);
