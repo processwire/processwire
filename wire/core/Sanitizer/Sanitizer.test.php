@@ -148,6 +148,33 @@ class WireTest_Sanitizer extends WireTest {
 		$t->check("url() rejects vbscript: scheme by default", '', $s->url('vbscript:msgbox(1)'));
 		$t->check("url() rejects data: scheme by default", '', $s->url('data:text/html;base64,PHNjcmlwdD4='));
 		$t->check("url() keeps scheme:value URLs with allowed schemes", 'mailto:user@example.com', $s->url('mailto:user@example.com'));
+		foreach([
+			'decimal entity colon' => 'javascript&#58;alert(1)',
+			'hex entity colon' => 'javascript&#x3A;alert(1)',
+			'named entity colon' => 'javascript&colon;alert(1)',
+			'entity colon without semicolon' => 'javascript&#58alert(1)',
+			'entity in scheme name' => '&#106;avascript:alert(1)',
+			'entity in scheme name without semicolon' => '&#106avascript:alert(1)',
+			'entity tab in scheme name' => 'java&Tab;script:alert(1)',
+			'entity newline in scheme name' => 'java&NewLine;script:alert(1)',
+			'numeric entity tab in scheme name' => 'java&#9;script:alert(1)',
+			'leading entity control character' => '&#1;javascript:alert(1)',
+			'entities throughout' => '&#x6A;avascript&#58;alert(1)',
+			'entity colon in data scheme' => 'data&#58;text/html,test',
+			'entity colon in vbscript scheme' => 'vbscript&colon;msgbox(1)',
+		] as $label => $url) {
+			$t->check("url() rejects disallowed scheme with $label", '', $s->url($url));
+		}
+		$t->check("url() rejects entity encoded scheme not in allowSchemes", '', $s->url('ftp&#58;//example.com/', ['allowSchemes' => ['http', 'https']]));
+		foreach([
+			'/path/?a=1&amp;b=2',
+			'https://processwire.com/?a=1&amp;b=2',
+			'https://processwire.com/?a=1&b=2',
+			'/path/?q=a&#58;b',
+			'/java&amp;script/',
+		] as $url) {
+			$t->check("url() keeps URL with entities and allowed scheme: $url", $url, $s->url($url));
+		}
 		$t->check("httpUrl() accepts https URL", 'https://processwire.com/', $s->httpUrl('https://processwire.com/'));
 		$t->check("httpUrl() rejects relative paths", '', $s->httpUrl('/relative/path'));
 		$t->check("email() accepts valid address", 'user@example.com', $s->email('user@example.com'));
