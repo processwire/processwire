@@ -1429,6 +1429,10 @@ class ProcessModule extends Process {
 			$session->redirect($config->urls->admin . 'module/'); 
 		}
 		
+		// validate request token before building the form, since module
+		// configuration may act on posted values while being built
+		if($input->requestMethod('POST')) $session->CSRF->validate();
+		
 		if($input->get('edit_raw')) return $this->renderEditRaw($moduleName);
 		if($input->get('info_raw')) return $this->renderInfoRaw($moduleName, $info);
 

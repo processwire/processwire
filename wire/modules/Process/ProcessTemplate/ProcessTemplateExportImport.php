@@ -192,6 +192,8 @@ class ProcessTemplateExportImport extends Wire {
 		$input = $this->wire()->input;
 		$sanitizer = $this->wire()->sanitizer;
 		
+		if($input->requestMethod('POST')) $session->CSRF->validate();
+		
 		if($input->post('submit_commit')) {
 			$this->processImport();
 			return '';

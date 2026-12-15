@@ -2822,6 +2822,8 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		$fieldgroupId = (int) $input->post('fieldgroup');
 		if($fieldgroupId > 0 && $fieldgroupId != $template->fieldgroup->id) {
 			$redirectUrl = "fieldgroup?id={$template->id}&fieldgroup=$fieldgroupId";
+			// remember the requested change so that it can be applied without confirmation when nothing is lost
+			$session->setFor($this, 'fieldgroupChange', "$template->id:$fieldgroupId");
 		}
 		
 		/*** URLS ****************************************************************/
@@ -3327,8 +3329,13 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 			$list .= "<li class='ui-state-error-text'>$icon $field->name</li>";
 		}
 
-		// if nothing will be lost with the fieldgroup change, then just do it now
-		if(!$list) $this->executeSaveFieldgroup($fieldgroup);
+		// if nothing will be lost with the fieldgroup change, then just do it now,
+		// so long as it is the change that was just requested from the template editor
+		$requested = $session->getFor($this, 'fieldgroupChange');
+		$session->removeFor($this, 'fieldgroupChange');
+		if(!$list && $requested === "{$this->template->id}:$fieldgroup->id") {
+			$this->executeSaveFieldgroup($fieldgroup);
+		}
 
 		/** @var InputfieldMarkup $f */
 		$f = $modules->get("InputfieldMarkup"); 
@@ -3341,7 +3348,7 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 			) . ' ' . 
 			$this->labels['numPages'] . ' ' . 
 			$this->_('The following fields will be permanently deleted on pages using this template:');
-		$f->value = "<ul>$list</ul>";
+		$f->value = $list ? "<ul>$list</ul>" : "<p>" . $this->_('None') . "</p>";
 		$form->append($f); 
 	
 		/** @var InputfieldCheckbox $f */
