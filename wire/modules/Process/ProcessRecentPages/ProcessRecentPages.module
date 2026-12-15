@@ -345,7 +345,8 @@ class ProcessRecentPages extends Process {
 				
 				$url = $this->wire('config')->urls->admin . "page/add/?parent_id=$item->parent_id&template_id={$item->template->id}"; 
 				$label = $this->sanitizer->entities($item->template->getLabel());
-				$label .= ' <small>' . sprintf($this->_('in %s'), $item->parent->get('title|name')) . '</small>';
+				$parentLabel = $this->sanitizer->entities1($item->parent->get('title|name'));
+				$label .= ' <small>' . sprintf($this->_('in %s'), $parentLabel) . '</small>';
 				$item->set('_addAnotherURL', $url);
 				$item->set('_addAnotherLabel', $label); 
 				
