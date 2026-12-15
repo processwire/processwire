@@ -832,7 +832,7 @@ class ProcessPageEdit extends Process implements WirePageEditor, ConfigurableMod
 					/** @var Language $language */
 					if(!isset($languageUrls[$language->id])) continue;
 					$localUrl = $languageUrls[$language->id];
-					$label = $language->get('title|name');
+					$label = $this->wire()->sanitizer->entities1($language->get('title|name'));
 					$_action = str_replace(' pw-has-items', '', $action);
 					$_action = str_replace("'$url'", "'$localUrl'", $_action);
 					$_action = str_replace(">" . $labels[$name] . "<", ">$label<", $_action);

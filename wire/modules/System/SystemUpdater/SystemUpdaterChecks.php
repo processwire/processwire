@@ -432,7 +432,8 @@ class SystemUpdaterChecks extends Wire {
 					"language_id=$language->id&" .
 					"textdomain=$textdomain&" .
 					"filename=wire/modules/LanguageSupport/LanguageSupport.module";
-				$msg .= "<div>" . $this->link($url, $language->get('title|name')) . "</div>";
+				$label = $this->wire()->sanitizer->entities1($language->get('title|name'));
+				$msg .= "<div>" . $this->link($url, $label) . "</div>";
 			}
 			
 			$msg .= $this->small(

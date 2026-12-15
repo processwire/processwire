@@ -86,6 +86,49 @@ class WireTest_LanguageSupport extends WireTest {
 		$this->testLocaleHelpers();
 		$this->testLanguageAlternateFields();
 		$this->testLanguageAlternateFieldsRender();
+		$this->testLanguageTitleOutput();
+	}
+
+	/**
+	 * Language titles are entity encoded where they are output as part of markup
+	 *
+	 */
+	protected function testLanguageTitleOutput() {
+		$wire = $this->wire();
+		$sanitizer = $wire->sanitizer;
+		$language = $this->getOtherLanguage();
+		if(!$language) $language = $wire->languages->getDefault();
+		$of = $language->of();
+		$language->of(false);
+		$trackChanges = $language->trackChanges();
+		$language->setTrackChanges(false);
+		$originalTitle = $language->getUnformatted('title');
+		if(is_object($originalTitle)) $originalTitle = clone $originalTitle;
+		$title = 'Tom & Jerry <b>language</b> "title"';
+		$encoded = $sanitizer->entities1($title);
+		
+		try {
+			// set in memory only, the language is not saved
+			$language->set('title', $title);
+			$this->check('fixture language title is set as entered', $title, (string) $language->title);
+			
+			/** @var LanguageSupport $languageSupport */
+			$languageSupport = $wire->modules->get('LanguageSupport');
+			$out = $languageSupport->wrapInputfieldOutput('', 'wiretests_title', $language);
+			$this->check('language input label has the encoded language title', true, strpos($out, $encoded) !== false);
+			$this->check('language input label has no language title markup', false, strpos($out, '<b>'));
+
+			$process = $this->wire(new ProcessLanguage());
+			$method = new \ReflectionMethod($process, 'renderListFieldValue');
+			$method->setAccessible(true);
+			$out = $method->invoke($process, 'title', $language->getUnformatted('title'));
+			$this->check('languages list has the encoded language title', $encoded, $out);
+			$this->check('languages list shows placeholder for blank title', '(blank)', $method->invoke($process, 'title', ''));
+		} finally {
+			$language->set('title', $originalTitle);
+			$language->setTrackChanges($trackChanges);
+			$language->of($of);
+		}
 	}
 
 	/**
