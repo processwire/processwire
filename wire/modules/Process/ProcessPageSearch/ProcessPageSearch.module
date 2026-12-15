@@ -108,6 +108,14 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 	 */
 	protected $debug = true;
 	
+	/**
+	 * Cache for getFieldDeniedTemplateIDs() method, indexed by field name
+	 * 
+	 * @var array
+	 * 
+	 */
+	protected $fieldDeniedTemplateIDs = [];
+
 	public function __construct() {
 		parent::__construct();
 		$this->set('searchFields', 'title body');
@@ -180,6 +188,44 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 		if(wireInstanceOf($fieldtype, 'FieldtypeFieldsetOpen')) return false;
 		if(!$field->viewable()) return false;
 		return true;		
+	}
+
+	/**
+	 * Get IDs of templates where current user lacks view access to field(s) named in a search filter
+	 * 
+	 * Field access may differ by template context, so results filtered or sorted by a field must
+	 * exclude pages using templates where the user cannot view that field. 
+	 * 
+	 * @param string $name Field name, optionally pipe-separated and/or dotted (field.subfield)
+	 * @return array|false Template IDs indexed by template ID, or false if name refers to a
+	 *  field of related pages that user lacks access to in some context, so should not be used.
+	 * @since 3.0.278
+	 * 
+	 */
+	protected function getFieldDeniedTemplateIDs($name) {
+		$fields = $this->wire()->fields;
+		$denied = [];
+		if($this->wire()->user->isSuperuser()) return $denied;
+		foreach(explode('|', $name) as $fieldName) {
+			foreach(explode('.', ltrim($fieldName, '-+')) as $index => $part) {
+				$field = $fields->get($part);
+				if(!$field) continue;
+				if(!isset($this->fieldDeniedTemplateIDs[$field->name])) {
+					$templateIDs = [];
+					foreach($field->getTemplates() as $template) {
+						$context = $template->fieldgroup->getFieldContext($field);
+						if(!$context || !$context->viewable()) $templateIDs[$template->id] = $template->id;
+					}
+					$this->fieldDeniedTemplateIDs[$field->name] = $templateIDs;
+				}
+				$templateIDs = $this->fieldDeniedTemplateIDs[$field->name];
+				if(!count($templateIDs)) continue;
+				// field of related pages cannot be scoped by the template of result pages
+				if($index > 0) return false;
+				$denied += $templateIDs;
+			}
+		}
+		return $denied;
 	}
 
 	/**
@@ -350,6 +396,7 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 		$start = 0;
 		$status = 0;
 		$names = array();
+		$deniedTemplateIDs = [];
 		$userLanguage = null;
 		$superuser = $user->isSuperuser();
 		$checkEditAccess = false;
@@ -475,6 +522,11 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 			$name = $this->filterSelectableFieldName($name);
 			if(!strlen($name)) continue;
 			
+			// exclude templates where user lacks access to a field being filtered
+			$templateIDs = $this->getFieldDeniedTemplateIDs($name);
+			if($templateIDs === false) continue;
+			$deniedTemplateIDs += $templateIDs;
+			
 			if(strpos($value, ',')) {
 				// commas between words: split one key=value, into multiple key=value, key=value
 				$valuesAND = explode(',', $value); 
@@ -517,6 +569,10 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 		if($start) $selectors['start'] = "start=$start";
 		$selectors['limit'] = "limit=$limit";
 		$displaySelector = implode(',', $selectors);
+		
+		if(count($deniedTemplateIDs)) {
+			$selectors['access'] = 'templates_id!=' . implode('|', $deniedTemplateIDs);
+		}
 
 		if(!$status && !$hasInclude && $superuser) {
 			// superuser only
@@ -794,6 +850,7 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 		$config = $this->wire()->config;
 		
 		$selector = ''; // for regular ProcessPageSearch
+		$accessFields = []; // names of requested fields to filter or sort by
 		
 		// search query text
 		$q = (string) $input->whitelist('q');
@@ -801,6 +858,10 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 			// GET vars "property" or "field" can used interchangably
 			if($input->whitelist('property')) {
 				$searchFields = array($input->whitelist('property'));
+				$accessFields = $searchFields;
+			} else if($input->get('field') && $input->whitelist('field')) {
+				$searchFields = explode(' ', $input->whitelist('field'));
+				$accessFields = $searchFields;
 			} else if($input->whitelist('field')) {
 				$searchFields = explode(' ', $input->whitelist('field'));
 			} else {	
@@ -819,6 +880,7 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 		if($sort && $sort != 'relevance') {
 			$reverse = $input->whitelist('reverse') ? "-" : '';
 			$selector .= ", sort=$reverse$sort";
+			$accessFields[] = $sort;
 
 			// if a specific template isn't requested, then locate the templates that use this field and confine the search to them
 			if(!$input->whitelist('template') && !isset($this->nativeSorts[$sort])) {
@@ -858,6 +920,22 @@ class ProcessPageSearch extends Process implements ConfigurableModule {
 
 		// limit results for pagination
 		$s .= ", limit=$this->resultLimit";
+		
+		// exclude templates where user lacks access to a field being filtered or sorted
+		$deniedTemplateIDs = [];
+		foreach($accessFields as $fieldName) {
+			$templateIDs = $this->getFieldDeniedTemplateIDs($fieldName);
+			if($templateIDs === false) {
+				$deniedTemplateIDs = false;
+				break;
+			}
+			$deniedTemplateIDs += $templateIDs;
+		}
+		if($deniedTemplateIDs === false) {
+			$s .= ", templates_id=0";
+		} else if(count($deniedTemplateIDs)) {
+			$s .= ", templates_id!=" . implode('|', $deniedTemplateIDs);
+		}
 		
 		$adminRootPage = $pages->get($config->adminRootPageID); 
 

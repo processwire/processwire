@@ -77,7 +77,7 @@ class WireTest_ProcessPageSearch extends WireTest {
 	protected function testLiveFieldSearch() {
 		$wire = $this->wire();
 		$templates = $pages = array();
-		$hidden = null;
+		$hidden = $contextOnly = null;
 		$name = uniqid('wiretest_live_');
 		$wire->users->setCurrentUser($this->admin);
 		try {
@@ -85,6 +85,9 @@ class WireTest_ProcessPageSearch extends WireTest {
 			$hidden->useRoles = true;
 			$hidden->viewRoles = $hidden->editRoles = array();
 			$hidden->save();
+			// access control is off for this field, except in context of the 'denied' template
+			$contextOnly = $wire->fields->new('FieldtypeText', $name . '_context');
+			$contextOnly->save();
 			foreach(array('allowed', 'denied') as $access) {
 				$template = $wire->templates->add($name . '_' . $access);
 				$templates[$access] = $template;
@@ -95,10 +98,15 @@ class WireTest_ProcessPageSearch extends WireTest {
 				$template->fieldgroup->add($wire->fields->get('title'));
 				$template->fieldgroup->add($this->field);
 				$template->fieldgroup->add($hidden);
+				$template->fieldgroup->add($contextOnly);
 				$template->fieldgroup->save();
 				if($access === 'denied') {
 					$context = $template->fieldgroup->getFieldContext($this->field);
 					$context->viewRoles = array();
+					$template->fieldgroup->saveFieldContext($context);
+					$context = $template->fieldgroup->getFieldContext($contextOnly);
+					$context->useRoles = true;
+					$context->viewRoles = $context->editRoles = array();
 					$template->fieldgroup->saveFieldContext($context);
 				}
 				$p = $wire->pages->newPage(array('template' => $template, 'parent' => 1, 'name' => $name . '_' . $access));
@@ -106,6 +114,7 @@ class WireTest_ProcessPageSearch extends WireTest {
 				$p->title = 'Live search fixture';
 				$p->set($this->field->name, 'wiretest-live-match');
 				$p->set($hidden->name, 'wiretest-live-match');
+				$p->set($contextOnly->name, 'wiretest-live-match');
 				$p->save();
 			}
 			$wire->users->setCurrentUser($this->user);
@@ -134,6 +143,8 @@ class WireTest_ProcessPageSearch extends WireTest {
 			$info = $live->initForTest('pages.pass^=wiretest-live-match');
 			$this->check('password fields are excluded before querying', true, in_array('templates_id=0', $info['selectors']));
 
+			$this->testFieldFilterAccess($templates, $pages, $hidden, $contextOnly);
+
 			// A template context can also grant access denied by the global field settings.
 			$wire->users->setCurrentUser($this->admin);
 			$context = $templates['allowed']->fieldgroup->getFieldContext($hidden);
@@ -151,8 +162,71 @@ class WireTest_ProcessPageSearch extends WireTest {
 				$wire->fieldgroups->delete($fieldgroup);
 			}
 			if($hidden && $hidden->id) $wire->fields->delete($hidden);
+			if($contextOnly && $contextOnly->id) $wire->fields->delete($contextOnly);
 			$wire->users->setCurrentUser($this->user);
 		}
+	}
+
+	/**
+	 * Filters and sorts in non-live searches exclude templates where the field is not viewable
+	 * 
+	 * @param Template[] $templates Templates indexed by 'allowed' and 'denied'
+	 * @param Page[] $pages Pages indexed by 'allowed' and 'denied'
+	 * @param Field $hidden Field that is not viewable in any context
+	 * @param Field $contextOnly Field with access control enabled only in the 'denied' template context
+	 * 
+	 */
+	protected function testFieldFilterAccess(array $templates, array $pages, Field $hidden, Field $contextOnly) {
+		$wire = $this->wire();
+		$module = $this->wire(new WireTestable_ProcessPageSearch());
+		$allowedID = $templates['allowed']->id;
+		$deniedID = $templates['denied']->id;
+		$names = [ 'context-overridden' => $this->field->name, 'context-only' => $contextOnly->name ];
+		
+		$this->check('context-only fixture field has no global access control', false, $contextOnly->useRoles);
+		$this->check('context-only fixture field is not viewable in denied context', false, $pages['denied']->viewable($contextOnly));
+		$this->check('context-only fixture field is viewable in allowed context', true, $pages['allowed']->viewable($contextOnly));
+
+		foreach($names as $label => $fieldName) {
+			$denied = $module->getFieldDeniedTemplateIDsForTest($fieldName);
+			$this->check("$label field filter excludes the denied template", true, isset($denied[$deniedID]));
+			$this->check("$label field filter retains the allowed template", false, isset($denied[$allowedID]));
+			$this->check("$label field of related pages is not filterable", false, $module->getFieldDeniedTemplateIDsForTest("parent.$fieldName"));
+			$denied = $module->getFieldDeniedTemplateIDsForTest("title|$fieldName");
+			$this->check("$label field in OR condition excludes the denied template", true, isset($denied[$deniedID]));
+
+			foreach([ 'wiretest-live-match' => [ $pages['allowed']->id ], 'wiretest-live-miss' => [] ] as $value => $expected) {
+				// operator is part of the GET variable name, i.e. ?field^=value 
+				$selector = $module->getForSelectorForTest([ "$fieldName^" => $value ]);
+				$ids = $wire->pages->find($selector)->explode('id');
+				$this->check("$label field filter only matches the permitted context: $value", $expected, $ids);
+				$selector = $module->getForSelectorForTest([ "$fieldName^" => $value, 'template' => $templates['denied']->name ]);
+				$this->check("$label field filter matches nothing in the denied template: $value", 0, $wire->pages->count($selector));
+			}
+			$selector = $module->getForSelectorForTest([ "parent-$fieldName^" => 'wiretest-live-match', 'template' => $templates['allowed']->name ]);
+			$this->check("$label field of related pages is removed from filters", false, strpos($selector, $fieldName));
+
+			list($selector) = $module->buildSelectorForTest([ 'q' => 'wiretest-live-match', 'field' => $fieldName ]);
+			$this->check("$label field search only matches the permitted context", [ $pages['allowed']->id ], $wire->pages->find($selector)->explode('id'));
+			list($selector) = $module->buildSelectorForTest([ 'q' => 'Live search fixture', 'field' => 'title', 'sort' => $fieldName ]);
+			$ids = $wire->pages->find($selector)->explode('id');
+			$this->check("$label field sort excludes the denied template", false, in_array($pages['denied']->id, $ids));
+			$this->check("$label field sort retains the allowed template", true, in_array($pages['allowed']->id, $ids));
+		}
+
+		$denied = $module->getFieldDeniedTemplateIDsForTest('title');
+		$this->check('unrestricted field excludes no templates', [], $denied);
+		$selector = $module->getForSelectorForTest([ 'title' => 'Live search fixture' ]);
+		$ids = $wire->pages->find($selector)->explode('id');
+		sort($ids);
+		$expected = [ $pages['allowed']->id, $pages['denied']->id ];
+		sort($expected);
+		$this->check('unrestricted field filter matches both templates', $expected, $ids);
+
+		$wire->users->setCurrentUser($wire->users->get($wire->config->superUserPageID));
+		$module = $this->wire(new WireTestable_ProcessPageSearch());
+		$this->check('superuser field filter excludes no templates', [], $module->getFieldDeniedTemplateIDsForTest("$hidden->name|$contextOnly->name"));
+		$wire->users->setCurrentUser($this->user);
 	}
 
 	public function finish() {
@@ -196,5 +270,74 @@ class WireTestable_ProcessPageSearch extends ProcessPageSearch {
 
 	public function renderTableForTest(PageArray $matches, array $display) {
 		return $this->renderMatchesTable($matches, $display);
+	}
+
+	public function getFieldDeniedTemplateIDsForTest($name) {
+		return $this->getFieldDeniedTemplateIDs($name);
+	}
+
+	/**
+	 * Get the selector that executeFor() would find pages with for the given GET variables
+	 * 
+	 * @param array $get
+	 * @return string
+	 * 
+	 */
+	public function getForSelectorForTest(array $get) {
+		$selector = '';
+		$captured = 'wiretest-selector-captured';
+		$restore = $this->setInputForTest($get);
+		$hook = $this->addHookBefore('findReady', function(HookEvent $event) use(&$selector, $captured) {
+			$selector = $event->arguments(0);
+			throw new WireException($captured);
+		});
+		try {
+			$this->executeFor();
+		} catch(WireException $e) {
+			if($e->getMessage() !== $captured) throw $e;
+		} finally {
+			$this->removeHook($hook);
+			$restore();
+		}
+		return $selector;
+	}
+
+	/**
+	 * Get the buildSelector() return value for the given GET variables
+	 * 
+	 * @param array $get
+	 * @return array
+	 * 
+	 */
+	public function buildSelectorForTest(array $get) {
+		$restore = $this->setInputForTest($get);
+		try {
+			$this->fullSetup();
+			$this->processInput();
+			$result = $this->buildSelector();
+		} finally {
+			$restore();
+		}
+		return $result;
+	}
+
+	/**
+	 * Replace GET variables and whitelist, returning a function that restores them
+	 * 
+	 * @param array $get
+	 * @return \Closure
+	 * 
+	 */
+	protected function setInputForTest(array $get) {
+		$input = $this->wire()->input;
+		$saved = [ $input->get->getArray(), $input->whitelist->getArray() ];
+		$set = function(array $getData, array $whitelist) use($input) {
+			$input->get->removeAll();
+			$input->get->setArray($getData);
+			$input->whitelist->removeAll();
+			$input->whitelist->setArray($whitelist);
+		};
+		$set($get, []);
+		return function() use($set, $saved) { $set($saved[0], $saved[1]); };
 	}
 }

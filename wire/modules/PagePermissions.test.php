@@ -8,6 +8,7 @@ class WireTest_PagePermissions extends WireTest {
 		$this->testCloneAccess();
 		$this->testUserSortAccess();
 		$this->testLanguageStatusAccess();
+		$this->testContextOnlyFieldAccess();
 		$wire = $this->wire();
 		$admin = $wire->user;
 		$superuser = $wire->users->get($wire->config->superUserPageID);
@@ -123,6 +124,108 @@ class WireTest_PagePermissions extends WireTest {
 			}
 			foreach($fields as $field) $wire->fields->delete($field);
 			if($reader && $reader->id) $wire->users->delete($reader);
+		}
+	}
+
+	/** Field access enabled only in template context applies the same as access enabled on the field. */
+	protected function testContextOnlyFieldAccess() {
+		$wire = $this->wire();
+		$previousUser = $wire->user;
+		$superuser = $wire->users->get($wire->config->superUserPageID);
+		$guest = $wire->users->get($wire->config->guestUserPageID);
+		$name = uniqid('wiretest_context_');
+		$template = $page = $role = $user = null;
+		$fields = [];
+		try {
+			$wire->users->setCurrentUser($superuser);
+			$role = $wire->roles->add($name);
+			$role->addPermission('page-view');
+			$role->addPermission('page-edit');
+			$role->save();
+			$user = $wire->users->add($name);
+			$user->addRole($role);
+			$user->save();
+			$template = $wire->templates->add($name);
+			$template->pagefileSecure = 2;
+			$template->useRoles = true;
+			$template->setRoles([ $wire->config->guestUserRolePageID ], 'view');
+			$template->setRoles([ $role->id ], 'edit');
+			$template->save();
+			$fields['text'] = $wire->fields->new('FieldtypeText', $name . '_text');
+			$fields['file'] = $wire->fields->new('FieldtypeFile', $name . '_file');
+			$fields['file']->extensions = 'jpg';
+			foreach($fields as $field) {
+				$field->save();
+				$template->fieldgroup->add($field);
+			}
+			$template->fieldgroup->save();
+			$page = $wire->pages->newPage([ 'template' => $template, 'parent' => 1, 'name' => $name ]);
+			$page->set($fields['text']->name, 'context-only-value');
+			$page->save();
+			$page->getUnformatted($fields['file']->name)->add(__DIR__ . '/Fieldtype/FieldtypeImage/tests/images/test1.jpg');
+			$page->save($fields['file']->name);
+			$basename = $page->getUnformatted($fields['file']->name)->first()->basename;
+			
+			$setContext = function(array $viewRoles, array $editRoles) use($wire, $template, $fields) {
+				$wire->users->setCurrentUser($wire->users->get($wire->config->superUserPageID));
+				foreach($fields as $field) {
+					$context = $template->fieldgroup->getFieldContext($field);
+					$context->useRoles = true;
+					$context->viewRoles = $viewRoles;
+					$context->editRoles = $editRoles;
+					$template->fieldgroup->saveFieldContext($context);
+				}
+				$wire->pages->uncacheAll();
+			};
+			$getPage = function(User $u) use($wire, $page) {
+				$wire->users->setCurrentUser($u);
+				return $wire->pages->getFresh($page->id);
+			};
+			$textName = $fields['text']->name;
+
+			$p = $getPage($guest);
+			$this->check('guest can view field without access control', true, $p->viewable($textName));
+			$this->check('guest can view file without access control', true, $p->viewable($basename));
+
+			$setContext([], []);
+			$this->check('field access remains off outside of template context', false, $wire->fields->get($textName)->useRoles);
+			foreach([ 'guest' => $guest, 'editor' => $user ] as $label => $u) {
+				$p = $getPage($u);
+				$this->check("$label can view the context fixture page", true, $p->viewable(false));
+				$this->check("$label cannot view context-restricted field by name", false, $p->viewable($textName));
+				$this->check("$label cannot view context-restricted field by object", false, $p->viewable($wire->fields->get($textName)));
+				$this->check("$label cannot view file in context-restricted field", false, $p->viewable($basename));
+				$this->check("$label cannot edit context-restricted field", false, $p->editable($textName));
+				$p->of(true);
+				$this->check("$label gets blank formatted value for context-restricted field", '', $p->get($textName));
+			}
+			$p = $getPage($superuser);
+			$this->check('superuser can view context-restricted field', true, $p->viewable($textName));
+			$this->check('superuser can edit context-restricted field', true, $p->editable($textName));
+
+			$setContext([ $role->id ], []);
+			$p = $getPage($user);
+			$this->check('editor can view field when permitted in context', true, $p->viewable($textName));
+			$this->check('editor can view file when permitted in context', true, $p->viewable($basename));
+			$this->check('editor cannot edit field that is view-only in context', false, $p->editable($textName));
+			$p = $getPage($guest);
+			$this->check('guest still cannot view field permitted to another role in context', false, $p->viewable($textName));
+
+			$setContext([ $role->id ], [ $role->id ]);
+			$p = $getPage($user);
+			$this->check('editor can edit field when permitted in context', true, $p->editable($textName));
+		} finally {
+			$wire->users->setCurrentUser($superuser);
+			if($page && $page->id) $wire->pages->delete($wire->pages->getFresh($page->id), true);
+			if($template && $template->id) {
+				$fieldgroup = $template->fieldgroup;
+				$wire->templates->delete($template);
+				$wire->fieldgroups->delete($fieldgroup);
+			}
+			foreach($fields as $field) if($field->id) $wire->fields->delete($field);
+			if($user && $user->id) $wire->users->delete($user);
+			if($role && $role->id) $wire->roles->delete($role);
+			$wire->users->setCurrentUser($previousUser);
 		}
 	}
 

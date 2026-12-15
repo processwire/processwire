@@ -511,7 +511,8 @@ class PagePermissions extends WireData implements Module {
 			$field = $this->wire()->fields->get($name);
 		}
 		if($field instanceof Field) {
-			// delegate to Field::viewable method
+			// delegate to Field::viewable method, using access settings in context of page
+			$field = $this->getContextField($page, $field);
 			$viewable = $field->useRoles ? $field->viewable($page) : true;
 			if(!$viewable) $viewable = $this->fieldEditable($page, $field);
 			return $viewable;
@@ -587,13 +588,34 @@ class PagePermissions extends WireData implements Module {
 			return $this->userFieldEditable($name, $user);
 		}
 		
-		// check per-field edit access
+		// check per-field edit access, using access settings in context of page
 		$field = $this->wire()->fields->get($name); 
+		if($field) $field = $this->getContextField($page, $field);
 		if($field && $field->useRoles) {
 			return $field->editable($page);
 		}
 
 		return true; 
+	}
+
+	/**
+	 * Get given field in the context of the given page’s template, when it has one
+	 * 
+	 * Field access settings may be defined globally or in template context, so access
+	 * checks should use the field returned by this method. 
+	 * 
+	 * @param Page $page
+	 * @param Field $field
+	 * @return Field
+	 * @since 3.0.278
+	 * 
+	 */
+	protected function getContextField(Page $page, Field $field) {
+		$template = $page->template;
+		$fieldgroup = $template ? $template->fieldgroup : null;
+		if(!$fieldgroup || !$fieldgroup->hasFieldContext($field)) return $field;
+		$contextField = $fieldgroup->getFieldContext($field);
+		return $contextField ? $contextField : $field;
 	}
 
 	/**
