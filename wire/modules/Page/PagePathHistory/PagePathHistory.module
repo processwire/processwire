@@ -936,8 +936,12 @@ class PagePathHistory extends WireData implements Module, ConfigurableModule {
 		/** @var Languages $languages */
 		$languages = $this->getLanguages();
 
-		$age = time() - $page->created;
-		if($page->template->name === 'admin' || $this->wire()->pages->cloning || $age < $this->minimumAge) return;
+		if($page->template->name === 'admin' || $this->wire()->pages->cloning) return;
+
+		// a minimum age of 0 means there is no minimum, so the page's age isn't considered at all,
+		// since it can be negative when the PHP and database time zones don't agree
+		$minimumAge = (int) $this->minimumAge;
+		if($minimumAge > 0 && time() - $page->created < $minimumAge) return;
 		
 		// do not save paths that were never publicly visible, as there is nothing to redirect from,
 		// i.e. a page copy's temporary name such as /page-name-1/ (processwire-issues#1024)
