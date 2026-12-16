@@ -85,7 +85,10 @@ class WireTest_WebAccess extends WireTest {
 		$url = $this->getTestPage()->filesManager()->url() . 'wire-test-access.photo.txt';
 		$this->check('Page file with .ph* in name (not a PHP extension) loads', 'wire-test-access', trim($this->get($url)));
 		$this->check('Missing page is 404', 404, $this->status($config->urls->root . 'wire-test-missing-page/'));
-		$this->check('.well-known is not blocked', 403, $this->status($config->urls->root . '.well-known/acme-challenge/wire-test'), '!==');
+		if(is_dir($config->paths->root . '.well-known')) {
+			// only where the directory exists, since a request into a missing dot directory can be refused by the server itself
+			$this->check('.well-known is not blocked', 403, $this->status($config->urls->root . '.well-known/acme-challenge/wire-test'), '!==');
+		}
 	}
 
 	/**
