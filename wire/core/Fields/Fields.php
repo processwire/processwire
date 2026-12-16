@@ -656,6 +656,9 @@ class Fields extends WireSaveableItems {
 			$item->flags = $item->flags & ~Field::flagSystemOverride;
 		}
 
+		// a clone is a new item, so it does not keep the original's schema files uid
+		$item->remove('uid');
+
 		// don't clone the 'global' flag
 		if($item->flags & Field::flagGlobal) $item->flags = $item->flags & ~Field::flagGlobal;
 	

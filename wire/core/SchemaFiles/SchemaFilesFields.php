@@ -1,0 +1,350 @@
+<?php namespace ProcessWire;
+
+/**
+ * Schema files support for fields
+ *
+ * Converts a field to and from the data held in its schema file. The file data is the
+ * field's stored row (`Field::getTableData()`) with IDs converted to names and paths, and
+ * with settings that describe only this installation left out.
+ *
+ * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ *
+ * #pw-internal
+ *
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
+ * https://processwire.com
+ *
+ * @method array getReferences(Field $field)
+ * @method array getLocalKeys(Field $field)
+ * @method string getUnsupportedReason(Field $field)
+ *
+ * @since 3.0.279
+ *
+ */
+class SchemaFilesFields extends Wire {
+
+	/**
+	 * Core Fieldtypes that are fully described by their stored row plus the reference map
+	 *
+	 * @var array
+	 *
+	 */
+	protected $rowTypes = [
+		'FieldtypeCache', 'FieldtypeCheckbox', 'FieldtypeComments', 'FieldtypeDatetime', 'FieldtypeDecimal',
+		'FieldtypeEmail', 'FieldtypeFieldsetClose', 'FieldtypeFieldsetOpen', 'FieldtypeFieldsetTabOpen',
+		'FieldtypeFile', 'FieldtypeFloat', 'FieldtypeImage', 'FieldtypeInteger', 'FieldtypeModule',
+		'FieldtypePage', 'FieldtypePageTable', 'FieldtypePageTitle', 'FieldtypePageTitleLanguage',
+		'FieldtypePassword', 'FieldtypeSelector', 'FieldtypeText', 'FieldtypeTextLanguage',
+		'FieldtypeTextarea', 'FieldtypeTextareaLanguage', 'FieldtypeToggle', 'FieldtypeURL',
+	];
+
+	/**
+	 * Core Fieldtypes that keep configuration outside their row, which is not handled yet
+	 *
+	 * @var array
+	 *
+	 */
+	protected $laterTypes = [ 'FieldtypeOptions', 'FieldtypeRepeater', 'FieldtypeFieldsetPage' ];
+
+	/**
+	 * Flags that are runtime state and never part of a schema file
+	 *
+	 * @var int
+	 *
+	 */
+	protected $runtimeFlags = Field::flagFieldgroupContext | Field::flagSystemOverride;
+
+	/**
+	 * @var SchemaFiles
+	 *
+	 */
+	protected $schemaFiles;
+
+	/**
+	 * @var array|null Field IDs indexed by uid
+	 *
+	 */
+	protected $uids = null;
+
+	/**
+	 * Construct
+	 *
+	 * @param SchemaFiles $schemaFiles
+	 *
+	 */
+	public function __construct(SchemaFiles $schemaFiles) {
+		parent::__construct();
+		$this->schemaFiles = $schemaFiles;
+		$schemaFiles->wire($this);
+	}
+
+	/**
+	 * Is the given field a system field?
+	 *
+	 * System fields have a uid derived from their name and are never created or renamed by apply.
+	 *
+	 * @param Field $field
+	 * @return bool
+	 *
+	 */
+	public function isSystem(Field $field) {
+		return (bool) ($field->flags & (Field::flagSystem | Field::flagPermanent));
+	}
+
+	/**
+	 * Get the uid of the given field
+	 *
+	 * @param Field $field
+	 * @return string Blank if it has none yet
+	 *
+	 */
+	public function uid(Field $field) {
+		if($this->isSystem($field)) return 'f.core.' . $field->name;
+		$uid = $field->get('uid');
+		return is_string($uid) ? $uid : '';
+	}
+
+	/**
+	 * Generate a new uid for a field
+	 *
+	 * @return string
+	 *
+	 */
+	public function newUid() {
+		$random = new WireRandom();
+		return 'f.' . $random->alphanumeric(12, [ 'upper' => false, 'disallow' => '01lo' ]);
+	}
+
+	/**
+	 * Get a field by its uid
+	 *
+	 * When several fields share a uid, the one with the lowest ID is returned.
+	 *
+	 * @param string $uid
+	 * @return Field|null
+	 *
+	 */
+	public function getByUid($uid) {
+		if(!is_string($uid) || $uid === '') return null;
+		if($this->uids === null) {
+			$this->uids = [];
+			foreach($this->wire()->fields->getAll() as $field) {
+				$u = $this->uid($field);
+				if($u === '') continue;
+				if(!isset($this->uids[$u]) || $field->id < $this->uids[$u]) $this->uids[$u] = (int) $field->id;
+			}
+		}
+		return isset($this->uids[$uid]) ? $this->wire()->fields->get($this->uids[$uid]) : null;
+	}
+
+	/**
+	 * Forget the cached uid index, after a field was saved
+	 *
+	 */
+	public function reset() {
+		$this->uids = null;
+	}
+
+	/**
+	 * Give the field a uid if it has none, or if another field already has the same one
+	 *
+	 * Saves the field when a uid was assigned.
+	 *
+	 * @param Field $field
+	 * @return string The field's uid
+	 *
+	 */
+	public function assignUid(Field $field) {
+		$uid = $this->uid($field);
+		if($this->isSystem($field)) return $uid;
+		$owner = $this->getByUid($uid);
+		if($uid !== '' && $owner && $owner->id === $field->id) return $uid;
+		$uid = $this->newUid();
+		$field->set('uid', $uid);
+		$this->wire()->fields->save($field);
+		$this->reset();
+		return $uid;
+	}
+
+	/**
+	 * Why can't the given field be managed by schema files?
+	 *
+	 * @param Field $field
+	 * @return string Blank if it can be managed
+	 *
+	 */
+	public function ___getUnsupportedReason(Field $field) {
+		$class = $field->type ? $field->type->className() : '';
+		if($class === '') return 'no Fieldtype';
+		if(in_array($class, $this->rowTypes, true)) return '';
+		if(in_array($class, $this->laterTypes, true)) return "$class is not supported yet";
+		$optIn = $this->schemaFiles->getSetting('fieldtypes');
+		if(is_array($optIn) && in_array($class, $optIn, true)) return '';
+		return "$class has not declared schema files support";
+	}
+
+	/**
+	 * Get the settings of the given field that refer to something by ID
+	 *
+	 * @param Field $field
+	 * @return array Kind of reference ('template', 'field', 'role' or 'page') indexed by setting name
+	 *
+	 */
+	public function ___getReferences(Field $field) {
+		$map = [ 'viewRoles' => 'role', 'editRoles' => 'role' ];
+		$type = $field->type;
+		if(wireInstanceOf($type, 'FieldtypePage')) {
+			$map['parent_id'] = 'page';
+			$map['template_id'] = 'template';
+			$map['template_ids'] = 'template';
+		} else if(wireInstanceOf($type, 'FieldtypePageTable')) {
+			$map['parent_id'] = 'page';
+			$map['template_id'] = 'template';
+		} else if(wireInstanceOf($type, 'FieldtypeFile')) {
+			$map['defaultValuePage'] = 'page';
+		}
+		return $map;
+	}
+
+	/**
+	 * Get the settings of the given field that describe only this installation
+	 *
+	 * These are never written to a schema file, and apply leaves them as they are.
+	 *
+	 * @param Field $field
+	 * @return array
+	 *
+	 */
+	public function ___getLocalKeys(Field $field) {
+		return [
+			'fileSchema', // File and Image: version flags of the field's own table
+			'schemaVersion', // Comments: version of the field's own tables
+			'closeFieldID', // FieldsetOpen: its _END field, linked by the Fieldtype
+			'openFieldID', // FieldsetClose: likewise
+		];
+	}
+
+	/**
+	 * Get the data stored for a field, as it would be read back from the database
+	 *
+	 * @param Field $field
+	 * @return array
+	 *
+	 */
+	protected function storedData(Field $field) {
+		$row = $field->getTableData();
+		$data = wireDecodeJSON(wireEncodeJSON($row['data']));
+		return is_array($data) ? $data : [];
+	}
+
+	/**
+	 * Get the schema file data for the given field
+	 *
+	 * @param Field $field
+	 * @return array
+	 *
+	 */
+	public function export(Field $field) {
+		$data = $this->storedData($field);
+		unset($data['uid']);
+		foreach($this->getLocalKeys($field) as $key) unset($data[$key]);
+		$references = $this->schemaFiles->references();
+		$data = $references->toPortable($data, $this->getReferences($field));
+		$head = [
+			'uid' => $this->uid($field),
+			'name' => $field->name,
+			'type' => $field->type->className(),
+			'label' => (string) $field->label,
+			'flags' => (int) $field->flags & ~$this->runtimeFlags,
+		];
+		foreach($head as $key => $value) unset($data[$key]);
+		return $this->schemaFiles->file()->orderKeys($head + $data);
+	}
+
+	/**
+	 * Check that the given schema file data can be applied, without changing anything
+	 *
+	 * @param array $data Data from a schema file
+	 * @param Field|null $field Existing field, or null if apply would create one
+	 * @return array The field (unsaved if new) and its settings converted for storage: `[ Field, array ]`
+	 * @throws WireException if the data cannot be applied, with the reason as the message
+	 *
+	 */
+	public function check(array $data, $field = null) {
+
+		$fields = $this->wire()->fields;
+		$name = isset($data['name']) ? (string) $data['name'] : '';
+		$type = isset($data['type']) ? (string) $data['type'] : '';
+		$uid = isset($data['uid']) ? (string) $data['uid'] : '';
+
+		if($name === '' || $type === '') throw new WireException('"name" and "type" are required');
+
+		if($field) {
+			if($field->type->className() !== $type) {
+				throw new WireException('type change from ' . $field->type->className() . " to $type is not supported yet");
+			}
+			if($field->name !== $name) {
+				if($this->isSystem($field)) throw new WireException('a system field cannot be renamed');
+				if($fields->get($name)) throw new WireException("cannot rename to \"$name\" because that name is in use");
+			}
+		} else {
+			if(strpos($uid, 'f.core.') === 0) throw new WireException('system fields are not created by apply');
+			if(!$this->wire()->fieldtypes->get($type)) throw new WireException("$type is not installed");
+			$field = $fields->newField($type);
+		}
+
+		$reason = $this->getUnsupportedReason($field);
+		if($reason !== '') throw new WireException($reason);
+
+		$new = $data;
+		unset($new['uid'], $new['name'], $new['type'], $new['label'], $new['flags']);
+		$unresolved = [];
+		$new = $this->schemaFiles->references()->toStored($new, $this->getReferences($field), $unresolved);
+		if(count($unresolved)) throw new WireException('unresolved: ' . implode('; ', $unresolved));
+
+		return [ $field, $new ];
+	}
+
+	/**
+	 * Make a field match the given schema file data, creating the field if there is none
+	 *
+	 * @param array $data Data from a schema file
+	 * @param Field|null $field Existing field, or null to create one
+	 * @return Field
+	 * @throws WireException if the data cannot be applied, with the reason as the message
+	 *
+	 */
+	public function apply(array $data, $field = null) {
+
+		list($field, $new) = $this->check($data, $field);
+		$fields = $this->wire()->fields;
+		$name = (string) $data['name'];
+		$uid = isset($data['uid']) ? (string) $data['uid'] : '';
+
+		if($field->name !== $name) $field->name = $name;
+		$field->label = isset($data['label']) ? (string) $data['label'] : '';
+
+		if(!$this->isSystem($field) && isset($data['flags'])) {
+			$field->flags = ((int) $data['flags'] & ~$this->runtimeFlags) | ((int) $field->flags & $this->runtimeFlags);
+		}
+
+		$keep = array_merge($this->getLocalKeys($field), [ 'uid' ]);
+		foreach(array_keys($this->storedData($field)) as $key) {
+			if(!array_key_exists($key, $new) && !in_array($key, $keep, true)) $field->remove($key);
+		}
+		foreach($new as $key => $value) {
+			if(!in_array($key, $keep, true)) $field->set($key, $value);
+		}
+
+		if(!$this->isSystem($field)) {
+			$owner = $this->getByUid($uid);
+			if($uid === '' || ($owner && $owner->id !== $field->id)) $uid = $this->newUid();
+			$field->set('uid', $uid);
+		}
+
+		$fields->save($field);
+		$this->reset();
+
+		return $field;
+	}
+}

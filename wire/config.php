@@ -2103,6 +2103,20 @@ $config->allowExceptions = false;
 $config->usePoweredBy = true;
 
 /**
+ * Schema files: keep field definitions as files in /site/schema/ (WORK IN PROGRESS, DO NOT ENABLE)
+ * 
+ * This feature is under development and is not ready for use. Please leave it disabled. 
+ * The file format and behavior may change without notice or a migration path. 
+ * 
+ * #pw-internal
+ * 
+ * @var bool|array
+ * @since 3.0.279
+ * 
+ */
+$config->schemaFiles = false;
+
+/**
  * Chunk size for lazy-loaded pages used by $pages->findMany()
  * 
  * @var int

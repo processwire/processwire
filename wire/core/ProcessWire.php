@@ -839,6 +839,7 @@ class ProcessWire extends Wire {
 			$cli = new ProcessWireCli($this);
 			$cli->addCli('docs', 'WireApiDocs', 'ProcessWire API docs');
 			$cli->addCli('request', 'WireCliRequest', 'Run a URL as a web request');
+			if($this->wire()->config->schemaFiles) $cli->addCli('schema', 'SchemaFiles', 'Schema files (work in progress)');
 			$cli->execute();
 		}
 	}

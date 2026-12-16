@@ -63,6 +63,11 @@ return [ // please keep alphabetical A-Z
 	'PWGIF' => 'Image/',
 	'PWPNG' => 'Image/',
 	'SearchableModule' => 'Module>',
+	'SchemaFiles' => 'SchemaFiles/',
+	'SchemaFilesFields' => 'SchemaFiles/',
+	'SchemaFilesFile' => 'SchemaFiles/',
+	'SchemaFilesReferences' => 'SchemaFiles/',
+	'SchemaFilesState' => 'SchemaFiles/',
 	'Selector' => 'Selectors/',
 	'Textformatter' => 'Module>',
 	'Tfa' => 'Module>', // Trailing '>' translates to Module/Tfa/Tfa.php
