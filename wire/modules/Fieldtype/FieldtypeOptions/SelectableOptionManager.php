@@ -553,10 +553,13 @@ class SelectableOptionManager extends Wire {
 		// iterate through new options
 		$sort = 0;
 
+		$newOptions = array();
+
 		foreach($options as $option) {
 			if(is_array($option)) $option = $this->arrayToOption($option);
 			if(!$option instanceof SelectableOption) continue;
 
+			$newOptions[] = $option;
 			$option->set('sort', $sort);
 
 			if(!$option->id) {
@@ -590,7 +593,7 @@ class SelectableOptionManager extends Wire {
 		// are no longer present and thus should be deleted
 		foreach($existingOptions as $existingOption) {
 			$found = false;
-			foreach($options as $option) {
+			foreach($newOptions as $option) {
 				if($option->id == $existingOption->id || $existingOption->id && !$option->id) {
 					$found = true;
 					break;
