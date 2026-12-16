@@ -39,14 +39,6 @@ class SchemaFilesFields extends Wire {
 	];
 
 	/**
-	 * Core Fieldtypes that keep configuration outside their row, which is not handled yet
-	 *
-	 * @var array
-	 *
-	 */
-	protected $laterTypes = [ 'FieldtypeRepeater', 'FieldtypeFieldsetPage' ];
-
-	/**
 	 * Flags that are runtime state and never part of a schema file
 	 *
 	 * @var int
@@ -195,7 +187,6 @@ class SchemaFilesFields extends Wire {
 	public function ___getUnsupportedReason(Field $field) {
 		$class = $field->type ? $field->type->className() : '';
 		if($class === '') return 'no Fieldtype';
-		if(in_array($class, $this->laterTypes, true)) return "$class is not supported yet";
 		$schemaData = $this->getTypeSchemaData($field);
 		if($schemaData === false) return "$class does not support schema files";
 		if(is_array($schemaData) || in_array($class, $this->rowTypes, true)) return '';
@@ -237,12 +228,65 @@ class SchemaFilesFields extends Wire {
 	 *
 	 */
 	public function ___getLocalKeys(Field $field) {
-		return [
+		$keys = [
 			'fileSchema', // File and Image: version flags of the field's own table
 			'schemaVersion', // Comments: version of the field's own tables
 			'closeFieldID', // FieldsetOpen: its _END field, linked by the Fieldtype
 			'openFieldID', // FieldsetClose: likewise
 		];
+		if(wireInstanceOf($field->type, 'FieldtypeRepeater')) {
+			// Repeater and FieldsetPage: the template and parent page the Fieldtype generates
+			$keys[] = 'template_id';
+			$keys[] = 'parent_id';
+		}
+		return $keys;
+	}
+
+	/**
+	 * Convert the context a field has in a fieldgroup to its schema file form
+	 *
+	 * A context holds the settings that differ from the field's own, so the same references apply.
+	 * Contexts in a namespace (`NS_name`) are converted as well.
+	 *
+	 * @param Field $field Field the context is for
+	 * @param array $context As returned by `Fieldgroup::getFieldContextArray($field->id)`
+	 * @return array
+	 *
+	 */
+	public function contextToPortable(Field $field, array $context) {
+		$prefix = Fieldgroup::contextNamespacePrefix;
+		$namespaces = [];
+		foreach($context as $key => $value) {
+			if(strpos((string) $key, $prefix) !== 0 || !is_array($value)) continue;
+			$namespaces[$key] = $this->contextToPortable($field, $value);
+			unset($context[$key]);
+		}
+		$context = $this->schemaFiles->references()->toPortable($context, $this->getReferences($field));
+		ksort($context);
+		ksort($namespaces);
+		return $context + $namespaces;
+	}
+
+	/**
+	 * Convert the context of a field from its schema file form to the form a fieldgroup stores
+	 *
+	 * @param Field $field Field the context is for
+	 * @param array $data As returned by contextToPortable()
+	 * @param array $unresolved Populated with a description of each reference that could not be found
+	 * @return array For `Fieldgroup::setFieldContextArray()`
+	 *
+	 */
+	public function contextToStored(Field $field, array $data, array &$unresolved) {
+		$prefix = Fieldgroup::contextNamespacePrefix;
+		$namespaces = [];
+		foreach($data as $key => $value) {
+			if(strpos((string) $key, $prefix) !== 0 || !is_array($value)) continue;
+			$namespaces[$key] = $this->contextToStored($field, $value, $unresolved);
+			unset($data[$key]);
+		}
+		$data = $this->schemaFiles->references()->toStored($data, $this->getReferences($field), $unresolved);
+		ksort($data);
+		return $data + $namespaces;
 	}
 
 	/**
@@ -295,6 +339,7 @@ class SchemaFilesFields extends Wire {
 	 * @param Field|null $field Existing field, or null if apply would create one
 	 * @param array $options
 	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option (default=false)
+	 *  - `pendingFields` (array): Names of fields that have a schema file, which may not exist yet in a dry run
 	 * @return array The field (unsaved if new), its settings converted for storage, and the data for
 	 *   the Fieldtype's applySchemaData() or null if it has none: `[ Field, array, array|null ]`
 	 * @throws WireException if the data cannot be applied, with the reason as the message
@@ -359,6 +404,9 @@ class SchemaFilesFields extends Wire {
 	 */
 	public function apply(array $data, $field = null, array $options = []) {
 
+		// everything the data refers to has to exist by now
+		unset($options['pendingFields']);
+
 		list($field, $new, $schemaData) = $this->check($data, $field, $options);
 		$fields = $this->wire()->fields;
 		$name = (string) $data['name'];
@@ -371,7 +419,8 @@ class SchemaFilesFields extends Wire {
 			$field->flags = ((int) $data['flags'] & ~$this->runtimeFlags) | ((int) $field->flags & $this->runtimeFlags);
 		}
 
-		$keep = array_merge($this->getLocalKeys($field), [ 'uid' ]);
+		// settings the Fieldtype applies itself are left as they are here
+		$keep = array_merge($this->getLocalKeys($field), [ 'uid' ], $schemaData === null ? [] : array_keys($schemaData));
 		foreach(array_keys($this->storedData($field)) as $key) {
 			if(!array_key_exists($key, $new) && !in_array($key, $keep, true)) $field->remove($key);
 		}

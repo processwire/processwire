@@ -35,6 +35,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testClone();
 		$this->testWriteBack();
 		$this->testOptions();
+		$this->testRepeater();
 	}
 
 	public function finish() {
@@ -46,8 +47,13 @@ class WireTest_SchemaFiles extends WireTest {
 	protected function cleanup() {
 		$fields = $this->wire()->fields;
 		$database = $this->wire()->database;
+		$items = [];
 		foreach($fields->getAll() as $field) {
 			if(strpos($field->name, $this->prefix) !== 0) continue;
+			// repeaters first, since they contain other fields
+			if(wireInstanceOf($field->type, 'FieldtypeRepeater')) array_unshift($items, $field); else $items[] = $field;
+		}
+		foreach($items as $field) {
 			foreach($field->getFieldgroups() as $fieldgroup) {
 				$fieldgroup->remove($field);
 				$fieldgroup->save();
@@ -241,12 +247,6 @@ class WireTest_SchemaFiles extends WireTest {
 		$data['type'] = 'FieldtypePage';
 		$file->write($this->file('renamed'), $data);
 
-		$file->write($this->file('rep'), [ 'name' => $this->prefix . 'rep', 'type' => 'FieldtypeRepeater', 'label' => 'Repeater' ]);
-		$results = $this->schema->apply();
-		$this->check('apply: unsupported type refused', true, strpos($this->action($results, 'rep'), 'blocked: FieldtypeRepeater') === 0);
-		$this->check('apply: unsupported type not created', null, $fields->get($this->prefix . 'rep'));
-		$this->wire()->files->unlink($this->file('rep'));
-
 		$text = $this->wire()->fieldtypes->get('FieldtypeText');
 		$hookId = $text->addHookAfter('getSchemaData', function(HookEvent $event) { $event->return = false; });
 		$file->write($this->file('opted_out'), [ 'name' => $this->prefix . 'opted_out', 'type' => 'FieldtypeText', 'label' => 'Text' ]);
@@ -384,10 +384,13 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('write-back: delete removes the file', false, is_file($this->file('wb3')));
 		$this->check('write-back: deleted field is not reported', '', $this->status('wb3'));
 
-		// unsupported types and system fields are left alone
-		$repeater = $fields->newField('FieldtypeRepeater', $this->prefix . 'wbrep', 'Repeater');
-		$fields->save($repeater);
-		$this->check('write-back: unsupported type gets no file or uid', [ false, '' ], [ is_file($this->file('wbrep')), $api->uid($repeater) ]);
+		// a type that opts out is left alone
+		$text = $this->wire()->fieldtypes->get('FieldtypeText');
+		$hookId = $text->addHookAfter('getSchemaData', function(HookEvent $event) { $event->return = false; });
+		$optedOut = $fields->newField('FieldtypeText', $this->prefix . 'wbout', 'Opted out');
+		$fields->save($optedOut);
+		$text->removeHook($hookId);
+		$this->check('write-back: type that opts out gets no file or uid', [ false, '' ], [ is_file($this->file('wbout')), $api->uid($optedOut) ]);
 
 		$this->schema->removeHooks();
 		$field = $fields->get($this->prefix . 'wb2');
@@ -492,5 +495,171 @@ class WireTest_SchemaFiles extends WireTest {
 
 		$template->fieldgroup->remove($field);
 		$template->fieldgroup->save();
+	}
+
+	/**
+	 * Repeater: fields and contexts in the fieldgroup of a generated template
+	 *
+	 */
+	protected function testRepeater() {
+
+		if(!$this->wire()->modules->isInstalled('FieldtypeRepeater')) return;
+
+		$fields = $this->wire()->fields;
+		$file = $this->schema->file();
+		$p = $this->prefix;
+		$state = function($name) use($fields) {
+			$field = $fields->get($name);
+			$template = $field ? $this->wire()->templates->get((int) $field->get('template_id')) : null;
+			if(!$template) return null;
+			$names = [];
+			$ids = [];
+			foreach($template->fieldgroup as $f) {
+				$names[] = $f->name;
+				$ids[] = (int) $f->id;
+			}
+			return [ $names, $ids === array_map('intval', (array) $field->get('repeaterFields')) ];
+		};
+		$context = function($name, $in) use($fields) {
+			$fieldgroup = $fields->get($name)->getRepeaterFieldgroup();
+			return $fieldgroup->getFieldContextArray($fields->get($in)->id);
+		};
+
+		// a repeater and the fields it contains, all new, with the repeater's file sorting first
+		$file->write($this->file('rp_a'), [ 'name' => "{$p}rp_a", 'type' => 'FieldtypeText', 'label' => 'A' ]);
+		$file->write($this->file('rp_b'), [ 'name' => "{$p}rp_b", 'type' => 'FieldtypeText', 'label' => 'B' ]);
+		$data = [
+			'name' => "{$p}rp", 'type' => 'FieldtypeRepeater', 'label' => 'Repeater', 'repeaterTitle' => "{{$p}rp_a}",
+			'repeaterFields' => [ "{$p}rp_b", "{$p}rp_a" ],
+			'fieldContexts' => [ "{$p}rp_a" => [ 'columnWidth' => 50, 'label' => 'A in repeater' ] ],
+		];
+		$file->write($this->file('rp'), $data);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('repeater: dry run accepts fields that are created in the same run', 'would create', $this->action($results, 'rp'));
+		$results = $this->schema->apply();
+		$this->check('repeater: created after the fields it contains', 'created', $this->action($results, 'rp'));
+		$field = $fields->get("{$p}rp");
+		$this->check('repeater: fields in file order, and the row agrees', [ [ "{$p}rp_b", "{$p}rp_a" ], true ], $state("{$p}rp"));
+		$this->check('repeater: template and parent generated', [ "repeater_{$p}rp", true ], [ $field->getRepeaterTemplate()->name, $field->get('parent_id') > 0 ]);
+		$this->check('repeater: context applied', [ 'columnWidth' => 50, 'label' => 'A in repeater' ], $context("{$p}rp", "{$p}rp_a"));
+		$this->check('repeater: synced after create', SchemaFiles::statusSynced, $this->status('rp'));
+		$data = $file->read($this->file('rp'));
+		$this->check('repeater: generated template and parent are not in the file', [ false, false ], [ isset($data['template_id']), isset($data['parent_id']) ]);
+
+		// reorder, change one context, remove another, add a field
+		$data['repeaterFields'] = [ "{$p}rp_a", 'title', "{$p}rp_b" ];
+		$data['fieldContexts'] = [ "{$p}rp_b" => [ 'required' => 1 ] ];
+		$file->write($this->file('rp'), $data);
+		$results = $this->schema->apply();
+		$this->check('repeater: updated', 'updated', $this->action($results, 'rp'));
+		$this->check('repeater: reordered and added', [ [ "{$p}rp_a", 'title', "{$p}rp_b" ], true ], $state("{$p}rp"));
+		$this->check('repeater: contexts replaced', [ [], [ 'required' => 1 ] ], [ $context("{$p}rp", "{$p}rp_a"), $context("{$p}rp", "{$p}rp_b") ]);
+		$this->check('repeater: synced after update', SchemaFiles::statusSynced, $this->status('rp'));
+
+		// a language label in a context, on a site that has languages
+		$languages = $this->wire()->languages;
+		$language = null;
+		if($languages) foreach($languages as $l) if(!$l->isDefault()) $language = $l;
+		if($language) {
+			$data['fieldContexts']["{$p}rp_b"]["label.$language->name"] = 'B translated';
+			$file->write($this->file('rp'), $data);
+			$results = $this->schema->apply();
+			$stored = $context("{$p}rp", "{$p}rp_b");
+			$this->check('repeater: language label in context', [ 'updated', 'B translated' ], [ $this->action($results, 'rp'), $stored["label$language->id"] ?? null ]);
+			$this->check('repeater: synced with language label', SchemaFiles::statusSynced, $this->status('rp'));
+		}
+
+		// a field that has no values is removed without asking
+		$data['repeaterFields'] = [ "{$p}rp_a", "{$p}rp_b" ];
+		$file->write($this->file('rp'), $data);
+		$results = $this->schema->apply();
+		$this->check('repeater: field without values removed', [ 'updated', [ [ "{$p}rp_a", "{$p}rp_b" ], true ] ], [ $this->action($results, 'rp'), $state("{$p}rp") ]);
+
+		// a repeater item with a value, to show what removing a field takes with it
+		$page = $this->getTestPage();
+		$template = $page->template;
+		$template->fieldgroup->add($field);
+		$template->fieldgroup->save();
+		$page->of(false);
+		$item = $page->get("{$p}rp")->getNew();
+		$item->set("{$p}rp_a", 'kept');
+		$item->save();
+		$page->get("{$p}rp")->add($item);
+		$page->save("{$p}rp");
+
+		$data['repeaterFields'] = [ "{$p}rp_b" ];
+		$file->write($this->file('rp'), $data);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('repeater: dry run reports removing a field with values as blocked', true, strpos($this->action($results, 'rp'), "blocked: would remove field \"{$p}rp_a\"") === 0);
+		$results = $this->schema->apply();
+		$this->check('repeater: removing a field with values refused', true, strpos($this->action($results, 'rp'), "blocked: would remove field \"{$p}rp_a\"") === 0);
+		$this->check('repeater: field and value still there', [ [ [ "{$p}rp_a", "{$p}rp_b" ], true ], 'kept' ], [ $state("{$p}rp"), $this->wire()->pages->getFresh($item->id)->get("{$p}rp_a") ]);
+		$results = $this->schema->apply([ 'allowDestructive' => true ]);
+		$this->check('repeater: removed when allowed', [ 'updated', [ [ "{$p}rp_b" ], true ] ], [ $this->action($results, 'rp'), $state("{$p}rp") ]);
+		$this->check('repeater: value gone', 0, (int) $fields->getNumRows($fields->get("{$p}rp_a")));
+
+		// data that cannot be applied
+		$bad = $data;
+		$bad['repeaterFields'][] = "{$p}nofield";
+		$file->write($this->file('rp'), $bad);
+		$results = $this->schema->apply();
+		$this->check('repeater: unknown field refused', true, strpos($this->action($results, 'rp'), 'blocked: repeaterFields: field') === 0);
+		$bad = $data;
+		$bad['repeaterFields'][] = "{$p}rp";
+		$file->write($this->file('rp'), $bad);
+		$results = $this->schema->apply();
+		$this->check('repeater: containing itself refused', true, strpos($this->action($results, 'rp'), 'blocked: repeaterFields: a repeater cannot contain itself') === 0);
+		$bad = $data;
+		$bad['fieldContexts']["{$p}rp_a"] = [ 'label' => 'x' ];
+		$file->write($this->file('rp'), $bad);
+		$results = $this->schema->apply();
+		$this->check('repeater: context for a field it does not contain refused', true, strpos($this->action($results, 'rp'), 'blocked: fieldContexts:') === 0);
+		$file->write($this->file('rp'), $data);
+		$this->check('repeater: synced again', SchemaFiles::statusSynced, $this->status('rp'));
+
+		// changes made through the API: drift without the hooks, written back with them
+		$field = $fields->get("{$p}rp");
+		$fieldgroup = $field->getRepeaterFieldgroup();
+		$fieldgroup->add($fields->get("{$p}rp_a"));
+		$fieldgroup->save();
+		$this->check('repeater: field added in the database is drift', SchemaFiles::statusDrift, $this->status('rp'));
+		$this->schema->addHooks();
+		$fieldgroup->save();
+		$after = $file->read($this->file('rp'));
+		$this->check('repeater: write-back follows a fieldgroup save', [ "{$p}rp_b", "{$p}rp_a" ], $after['repeaterFields']);
+		$inContext = $fieldgroup->getFieldContext("{$p}rp_a");
+		$inContext->label = 'Context by API';
+		$fieldgroup->saveFieldContext($inContext);
+		$after = $file->read($this->file('rp'));
+		$this->check('repeater: write-back follows a context save', 'Context by API', $after['fieldContexts']["{$p}rp_a"]['label'] ?? '');
+
+		// renaming a contained field, and the repeater itself
+		$inner = $fields->get("{$p}rp_a");
+		$inner->name = "{$p}rp_c";
+		$fields->save($inner);
+		$after = $file->read($this->file('rp'));
+		$this->check('repeater: write-back follows the rename of a contained field', [ "{$p}rp_b", "{$p}rp_c" ], $after['repeaterFields']);
+		$this->schema->removeHooks();
+		$after['name'] = "{$p}rp2";
+		$this->wire()->files->unlink($this->file('rp'));
+		$file->write($this->file('rp2'), $after);
+		$results = $this->schema->apply();
+		$field = $fields->get("{$p}rp2");
+		$this->check('repeater: renamed, and its template with it', [ true, "repeater_{$p}rp2" ], [ strpos($this->action($results, 'rp2'), 'renamed') === 0, $field ? $field->getRepeaterTemplate()->name : '' ]);
+		$this->check('repeater: synced after rename', SchemaFiles::statusSynced, $this->status('rp2'));
+
+		// FieldsetPage works the same way
+		if($this->wire()->modules->isInstalled('FieldtypeFieldsetPage')) {
+			$file->write($this->file('fsp'), [ 'name' => "{$p}fsp", 'type' => 'FieldtypeFieldsetPage', 'label' => 'Fieldset page', 'repeaterFields' => [ 'title', "{$p}rp_b" ], 'fieldContexts' => [] ]);
+			$results = $this->schema->apply();
+			$this->check('fieldset page: created with its fields', [ 'created', [ [ 'title', "{$p}rp_b" ], true ] ], [ $this->action($results, 'fsp'), $state("{$p}fsp") ]);
+			$this->check('fieldset page: synced', SchemaFiles::statusSynced, $this->status('fsp'));
+		}
+
+		$field = $fields->get("{$p}rp2");
+		if($field) {
+			$template->fieldgroup->remove($field);
+			$template->fieldgroup->save();
+		}
 	}
 }

@@ -175,7 +175,8 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Get schema data in the form used for comparison: no uid, and with the settings every item has
 	 *
-	 * A hand-written file may leave out "label" and "flags", which is the same as blank and 0.
+	 * A hand-written file may leave out "label" and "flags", which is the same as blank and 0,
+	 * and may have settings that are indexed by name in any order.
 	 *
 	 * @param array $data
 	 * @return array
@@ -185,7 +186,29 @@ class SchemaFiles extends Wire implements CliModule {
 		unset($data['uid']);
 		if(!isset($data['label'])) $data['label'] = '';
 		if(!isset($data['flags'])) $data['flags'] = 0;
+		foreach($data as $key => $value) {
+			if(is_array($value)) $data[$key] = $this->sortKeyed($value);
+		}
 		return $data;
+	}
+
+	/**
+	 * Sort the arrays within a setting that are indexed by name, since their order means nothing
+	 *
+	 * Order is kept in lists and in arrays indexed by number, such as the options of an Options field.
+	 *
+	 * @param array $a
+	 * @return array
+	 *
+	 */
+	protected function sortKeyed(array $a) {
+		$named = count($a) > 0;
+		foreach($a as $key => $value) {
+			if(is_int($key)) $named = false;
+			if(is_array($value)) $a[$key] = $this->sortKeyed($value);
+		}
+		if($named) ksort($a, SORT_STRING);
+		return $a;
 	}
 
 	/**
@@ -440,62 +463,83 @@ class SchemaFiles extends Wire implements CliModule {
 
 		self::$suspended++;
 
-		foreach($this->readFieldFiles() as $file => $info) {
+		$files = $this->readFieldFiles();
+		$pending = [];
+		foreach($files as $info) $pending[] = $info['sort'];
+		$applyOptions = [ 'allowDestructive' => $options['allowDestructive'], 'pendingFields' => $pending ];
 
-			if(count($options['names']) && !in_array($info['sort'], $options['names'], true)) continue;
+		// a file that could not be applied is tried again after the others, since it may refer to
+		// a field that one of them creates or renames
+		do {
+			$retry = [];
+			$numBlocked = count($files);
 
-			// resolved one at a time, since applying one file can create the item another file refers to
-			$api->reset();
-			$item = $this->getFieldFileItem($file, $info);
-			$status = $item['status'];
-			$result = [ 'name' => $item['name'], 'action' => $status, 'note' => $item['note'] ];
-			$data = $item['fileData'];
-			$field = $item['field'];
+			foreach($files as $file => $info) {
 
-			if($status === self::statusSynced) {
-				if(!$options['dryRun'] && ($item['baseData'] === null || !$this->same($item['baseData'], $data))) {
-					$this->state()->set('field', array_merge($data, [ 'uid' => $item['dbData']['uid'] ]));
-				}
-				continue;
-			}
+				if(count($options['names']) && !in_array($info['sort'], $options['names'], true)) continue;
 
-			if($status === self::statusInvalid || $status === self::statusBlocked) {
-				$results[] = $result;
-				continue;
-			}
+				// resolved one at a time, since applying one file can create the item another file refers to
+				$api->reset();
+				$item = $this->getFieldFileItem($file, $info);
+				$status = $item['status'];
+				$result = [ 'name' => $item['name'], 'action' => $status, 'note' => $item['note'] ];
+				$data = $item['fileData'];
+				$field = $item['field'];
 
-			if(($status === self::statusDrift || $status === self::statusConflict) && !$options['force']) {
-				$result['note'] = trim("$result[note], skipped because the database changed (export to keep it, or apply with force)", ', ');
-				$results[] = $result;
-				continue;
-			}
-
-			try {
-				if($options['dryRun']) {
-					$api->check($data, $field, [ 'allowDestructive' => $options['allowDestructive'] ]);
-					$result['action'] = "would " . $this->applyVerb($status, $item);
-				} else {
-					$verb = $this->applyVerb($status, $item, true);
-					$field = $api->apply($data, $field, [ 'allowDestructive' => $options['allowDestructive'] ]);
-					$dbData = $api->export($field);
-					$this->state()->set('field', $dbData);
-					$result['action'] = $verb;
-					if(empty($data['uid'])) {
-						$this->file()->write($file, array_merge($data, [ 'uid' => $dbData['uid'] ]), "Schema file for field \"$field->name\"");
+				if($status === self::statusSynced) {
+					// tried again and now the same, because another file's rename was all it waited for
+					unset($results[$file]);
+					if(!$options['dryRun'] && ($item['baseData'] === null || !$this->same($item['baseData'], $data))) {
+						$this->state()->set('field', array_merge($data, [ 'uid' => $item['dbData']['uid'] ]));
 					}
-					if(!$this->same($data, $dbData)) {
-						$keys = [];
-						foreach($this->getDiff([ 'fileData' => $data, 'dbData' => $dbData ]) as $d) $keys[] = $d['key'];
-						$result['note'] = 'saved, but these settings read back differently: ' . implode(', ', $keys);
-					}
+					continue;
 				}
-			} catch(\Exception $e) {
-				$result['action'] = self::statusBlocked;
-				$result['note'] = $e->getMessage();
+
+				if($status === self::statusInvalid || $status === self::statusBlocked) {
+					if($status === self::statusBlocked) $retry[$file] = $info;
+					$results[$file] = $result;
+					continue;
+				}
+
+				if(($status === self::statusDrift || $status === self::statusConflict) && !$options['force']) {
+					$result['note'] = trim("$result[note], skipped because the database changed (export to keep it, or apply with force)", ', ');
+					$results[$file] = $result;
+					continue;
+				}
+
+				try {
+					if($options['dryRun']) {
+						$api->check($data, $field, $applyOptions);
+						$result['action'] = "would " . $this->applyVerb($status, $item);
+					} else {
+						$verb = $this->applyVerb($status, $item, true);
+						$field = $api->apply($data, $field, $applyOptions);
+						$dbData = $api->export($field);
+						$this->state()->set('field', $dbData);
+						$result['action'] = $verb;
+						if(empty($data['uid'])) {
+							$this->file()->write($file, array_merge($data, [ 'uid' => $dbData['uid'] ]), "Schema file for field \"$field->name\"");
+						}
+						if(!$this->same($data, $dbData)) {
+							$keys = [];
+							foreach($this->getDiff([ 'fileData' => $data, 'dbData' => $dbData ]) as $d) $keys[] = $d['key'];
+							$result['note'] = 'saved, but these settings read back differently: ' . implode(', ', $keys);
+						}
+					}
+				} catch(\Exception $e) {
+					$result['action'] = self::statusBlocked;
+					$result['note'] = $e->getMessage();
+					$retry[$file] = $info;
+				}
+
+				$results[$file] = $result;
 			}
 
-			$results[] = $result;
-		}
+			$files = $options['dryRun'] ? [] : $retry;
+
+		} while(count($files) && count($files) < $numBlocked);
+
+		$results = array_values($results);
 
 		self::$suspended--;
 
@@ -571,7 +615,11 @@ class SchemaFiles extends Wire implements CliModule {
 		$this->hookIds[] = [ $fields, $fields->addHookBefore('saveReady', $this, 'hookFieldSaveReady') ];
 		$this->hookIds[] = [ $fields, $fields->addHookAfter('saved', $this, 'hookFieldSaved') ];
 		$this->hookIds[] = [ $fields, $fields->addHookAfter('deleted', $this, 'hookFieldDeleted') ];
-		$this->hookIds[] = [ $templates, $templates->addHookAfter('renamed', $this, 'hookTemplateRenamed') ];
+		$this->hookIds[] = [ $fields, $fields->addHookAfter('saveFieldgroupContext', $this, 'hookFieldgroupSaved') ];
+		$this->hookIds[] = [ $fields, $fields->addHookAfter('renamed', $this, 'hookRenamed') ];
+		$this->hookIds[] = [ $templates, $templates->addHookAfter('renamed', $this, 'hookRenamed') ];
+		$fieldgroups = $this->wire()->fieldgroups;
+		$this->hookIds[] = [ $fieldgroups, $fieldgroups->addHookAfter('saved', $this, 'hookFieldgroupSaved') ];
 	}
 
 	/**
@@ -636,15 +684,46 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Hook after Templates::renamed: rewrite the field files that refer to the template
+	 * Hook after Templates::renamed and Fields::renamed: rewrite the field files that refer to the renamed item
 	 *
 	 * @param HookEvent $event
 	 *
 	 */
-	public function hookTemplateRenamed(HookEvent $event) {
+	public function hookRenamed(HookEvent $event) {
 		if(self::$suspended) return;
+		$this->writeBackDrift();
+	}
+
+	/**
+	 * Write the files of the fields that changed in the database since the last sync
+	 *
+	 * For after a rename, which changes the files of the fields that refer to the renamed item.
+	 *
+	 */
+	protected function writeBackDrift() {
 		foreach($this->getItems() as $item) {
 			if($item['status'] === self::statusDrift) $this->writeBack($item['field']);
+		}
+	}
+
+	/**
+	 * Hook after Fieldgroups::saved and Fields::saveFieldgroupContext: write the files of the fields that own the fieldgroup
+	 *
+	 * A Repeater or FieldsetPage field keeps its fields and their contexts in the fieldgroup of
+	 * the template it generates, and both are part of the field's file.
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookFieldgroupSaved(HookEvent $event) {
+		if(self::$suspended) return;
+		$fieldgroup = $event->arguments(0);
+		if(!$fieldgroup instanceof Fieldgroup) $fieldgroup = $event->arguments(1);
+		if(!$fieldgroup instanceof Fieldgroup || !$fieldgroup->id) return;
+		foreach($this->wire()->fields->getAll() as $field) {
+			if(!wireInstanceOf($field->type, 'FieldtypeRepeater')) continue;
+			$template = $this->wire()->templates->get((int) $field->get('template_id'));
+			if($template && (int) $template->fieldgroup->id === (int) $fieldgroup->id) $this->writeBack($field);
 		}
 	}
 
