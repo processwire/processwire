@@ -356,6 +356,11 @@ server {
     set $pw_deny 1;
   }
 
+  # Block access to any files in /site/schema/ or /site-*/schema/
+  if ($uri ~* "(^|/)(site|site-[^/]+)/schema($|/.*)") {
+    set $pw_deny 1;
+  }
+
   # Block access to any PHP files within /site/assets/ and further (including i.e. file.php.jpg)
   if ($uri ~* "(^|/)(site|site-[^/]+)/assets($|/|/.*\.ph(p|ps|tml|ar|t|p[0-9])(\.[^/]*)?)($|/)") {
     set $pw_deny 1;

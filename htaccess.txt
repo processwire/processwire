@@ -394,6 +394,9 @@ DirectoryIndex index.php index.html index.htm
   
   # Block access to any files in /site/classes/ or /site-*/classes/
   RewriteCond %{REQUEST_URI} (^|/)(site|site-[^/]+)/classes($|/.*) [NC,OR]
+
+  # Block access to any files in /site/schema/ or /site-*/schema/
+  RewriteCond %{REQUEST_URI} (^|/)(site|site-[^/]+)/schema($|/.*) [NC,OR]
   
   # Block access to any PHP files within /site/assets/ and further (including i.e. file.php.jpg)
   RewriteCond %{REQUEST_URI} (^|/)(site|site-[^/]+)/assets($|/|/.*\.ph(p|ps|tml|ar|t|p[0-9])(\.[^/]*)?)($|/) [NC,OR]

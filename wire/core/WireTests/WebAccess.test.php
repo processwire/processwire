@@ -140,6 +140,7 @@ class WireTest_WebAccess extends WireTest {
 			$urls->templates,
 			$urls->templates . 'admin.php',
 			$urls->site . 'classes/HomePage.php',
+			$urls->site . 'schema/fields/wire-test.json',
 			$urls->siteModules . 'wire-test/wire-test.module',
 			$urls->siteModules . 'wire-test/wire-test.info.json',
 			$urls->root . 'site-default/',
