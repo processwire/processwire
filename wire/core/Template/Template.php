@@ -526,7 +526,11 @@ class Template extends WireData implements Saveable, Exportable {
 			
 			if(!ctype_digit("$roleID")) {
 				// convert role name to ID
+				$roleName = $roleID;
 				$roleID = $roles->get("name=$roleID")->id;
+				if(!$roleID && $this->_importMode) {
+					$this->error("Unable to load role '$roleName' for '$this.rolesPermissions'");
+				}
 			}
 			
 			if(!$roleID) continue;
@@ -538,7 +542,10 @@ class Template extends WireData implements Saveable, Exportable {
 					// convert permission name to ID
 					$revoke = strpos($permissionID, '-') === 0;
 					$permissionID = $permissions->get("name=$test")->id;
-					if(!$permissionID) continue;
+					if(!$permissionID) {
+						if($this->_importMode) $this->error("Unable to load permission '$test' for '$this.rolesPermissions'");
+						continue;
+					}
 					if($revoke) $permissionID = "-$permissionID";
 				}
 				
@@ -727,6 +734,14 @@ class Template extends WireData implements Saveable, Exportable {
 			$this->urlSegments($value);
 			
 		} else if($key == 'connectedFieldID') {
+			if(is_string($value) && strlen($value) && !ctype_digit($value)) {
+				// convert field name to ID
+				$field = $this->wire()->fields->get($value);
+				if(!$field && $this->_importMode) {
+					$this->error("Unable to load field '$value' for '$this.connectedFieldID'");
+				}
+				$value = $field ? $field->id : 0;
+			}
 			parent::set($key, (int) $value);
 			
 		} else {

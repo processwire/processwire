@@ -4,6 +4,7 @@
 class WireTest_ProcessField extends WireTest {
 	public function execute() {
 		$this->testUncheckedConfigCheckbox();
+		$this->testImportNewFieldClass();
 		$wire = $this->wire();
 		$previousUser = $wire->user;
 		$superuser = $wire->users->get($wire->config->superUserPageID);
@@ -89,6 +90,20 @@ class WireTest_ProcessField extends WireTest {
 	 * processwire/processwire-issues#1353
 	 *
 	 */
+	protected function testImportNewFieldClass() {
+		// a new field created by import uses the Field class of its Fieldtype
+		require_once(__DIR__ . '/ProcessFieldExportImport.php');
+		$importer = $this->wire(new ProcessFieldExportImport());
+		$method = new \ReflectionMethod($importer, 'newField');
+		$method->setAccessible(true);
+		$tests = array('FieldtypePage' => 'PageField', 'FieldtypeText' => 'TextField', 'FieldtypeWireTestMissing' => 'Field', '' => 'Field');
+		foreach($tests as $type => $class) {
+			$field = $method->invoke($importer, 'wiretest_import_new', array('type' => $type));
+			$this->check("import of new field with type '$type' uses $class", $class, $field->className());
+			$this->check("import of new field with type '$type' leaves type for import to set", '', (string) $field->type);
+		}
+	}
+
 	protected function testUncheckedConfigCheckbox() {
 		$wire = $this->wire();
 		$database = $wire->database;

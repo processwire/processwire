@@ -1902,7 +1902,7 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 			if(is_array($data[$key])) {
 				// convert array of template ids to template names
 				foreach($data[$key] as $k => $id) {
-					if(ctype_digit("$id")) continue;
+					if(!ctype_digit("$id")) continue;
 					$template = $templates->get((int) $id);
 					if($template) $data[$key][$k] = $template->name;
 				}

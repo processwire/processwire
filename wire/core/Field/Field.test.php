@@ -35,6 +35,7 @@ class WireTest_Field extends WireTest {
 		$this->testEditUrl();
 		$this->testToString();
 		$this->testContext();
+		$this->testExportData();
 	}
 
 	public function finish() {
@@ -484,5 +485,25 @@ class WireTest_Field extends WireTest {
 			$result = $field->hasContext('home');
 			$this->check('hasContext(string) returns bool', true, is_bool($result));
 		}
+	}
+
+	protected function testExportData() {
+		$users = $this->wire()->users;
+		$user = $this->wire()->user;
+		$field = $this->wire()->fields->newField('FieldtypeText', $this->testFieldName . '_export');
+		$field->useRoles = true;
+		$field->set('editRoles', array());
+		$field->set('viewRoles', array());
+
+		// export of an access controlled field does not vary by the current user
+		$users->setCurrentUser($users->getGuestUser());
+		try {
+			$this->check('field is not editable by guest', false, $field->editable());
+			$data = $field->getExportData();
+		} finally {
+			$users->setCurrentUser($user);
+		}
+		$this->check('getExportData() collapsed setting unaffected by user access', 0, (int) $data['collapsed']);
+		$this->check('getExportData() omits runtime properties', false, isset($data['_exportMode']));
 	}
 }

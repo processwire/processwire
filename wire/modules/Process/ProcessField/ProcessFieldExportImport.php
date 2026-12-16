@@ -20,6 +20,29 @@ class ProcessFieldExportImport extends Wire {
 	}
 
 	/**
+	 * Get a new Field for import, using the Field class of the Fieldtype named in the import data
+	 * 
+	 * The type is not set here, so that it remains part of the changes reported by the import. 
+	 * 
+	 * @param string $name Field name
+	 * @param array $fieldData Import data for the field
+	 * @return Field
+	 * 
+	 */
+	protected function newField($name, array $fieldData) {
+		$class = '';
+		if(!empty($fieldData['type']) && is_string($fieldData['type'])) {
+			$fieldtype = $this->wire()->fieldtypes->get($fieldData['type']);
+			if($fieldtype) $class = $fieldtype->getFieldClass();
+		}
+		$class = wireClassName($class ? $class : 'Field', true);
+		/** @var Field $field */
+		$field = $this->wire(new $class());
+		$field->name = $name;
+		return $field;
+	}
+
+	/**
 	 * Return export data for all given $exportFields
 	 * 
 	 * @param array $exportFields field names
@@ -213,9 +236,7 @@ class ProcessFieldExportImport extends Wire {
 
 			if(!$field) {
 				$new = true;
-				$field = new Field();
-				$this->wire($field); 
-				$field->name = $name;
+				$field = $this->newField($name, $fieldData);
 				$fieldset->icon = 'sun-o';
 				$fieldset->label .= " [" . $this->_('new') . "]";
 			} else {
@@ -381,8 +402,7 @@ class ProcessFieldExportImport extends Wire {
 
 			if(!$field) {
 				$new = true;
-				$field = new Field();
-				$field->name = $name;
+				$field = $this->newField($name, $fieldData);
 			} else {
 				$new = false;
 			}

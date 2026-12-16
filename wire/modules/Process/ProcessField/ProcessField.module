@@ -2968,7 +2968,7 @@ class ProcessField extends Process implements ConfigurableModule {
 		$this->headline($this->labels['import']);
 		$this->breadcrumb('../', $this->moduleInfo['title']);
 		
-		require(dirname(__FILE__) . '/ProcessFieldExportImport.php');
+		require_once(dirname(__FILE__) . '/ProcessFieldExportImport.php');
 		
 		/** @var ProcessFieldExportImport $o */
 		$o = $this->wire(new ProcessFieldExportImport());
@@ -2988,7 +2988,7 @@ class ProcessField extends Process implements ConfigurableModule {
 		$this->headline($this->labels['export']);
 		$this->breadcrumb('../', $this->moduleInfo['title']); 
 		
-		require(dirname(__FILE__) . '/ProcessFieldExportImport.php'); 
+		require_once(dirname(__FILE__) . '/ProcessFieldExportImport.php'); 
 		/** @var ProcessFieldExportImport $o */
 		$o = $this->wire(new ProcessFieldExportImport());
 		$form = $o->buildExport();

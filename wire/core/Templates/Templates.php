@@ -637,8 +637,8 @@ class Templates extends WireSaveableItems {
 			$data[$key] = $value;
 		}
 
-		// remove unnecessary
-		unset($data['data'], $data['modified']);
+		// remove unnecessary: modified and ns are derived from the template file, childrenTemplatesID is deprecated
+		unset($data['data'], $data['modified'], $data['ns'], $data['childrenTemplatesID']);
 
 		// convert fieldgroup to guid
 		$fieldgroup = $this->wire()->fieldgroups->get((int) $data['fieldgroups_id']);
@@ -668,6 +668,35 @@ class Templates extends WireSaveableItems {
 				}
 				$data[$key] = $values;
 			}
+			// convert permission overrides by role to guids
+			if(!empty($data['rolesPermissions'])) {
+				$permissions = $this->wire()->permissions;
+				$values = array();
+				foreach($data['rolesPermissions'] as $roleID => $permissionIDs) {
+					$role = $roles->get((int) $roleID);
+					if(!$role->id) continue;
+					$names = array();
+					foreach($permissionIDs as $permissionID) {
+						$permissionID = (string) $permissionID;
+						$revoke = strpos($permissionID, '-') === 0;
+						$permission = $permissions->get((int) ltrim($permissionID, '-'));
+						if($permission->id) $names[] = ($revoke ? '-' : '') . $permission->name;
+					}
+					if(count($names)) $values[$role->name] = $names;
+				}
+				$data['rolesPermissions'] = $values;
+			}
+		}
+
+		// convert sortfield from field ID to field name
+		if(!empty($data['sortfield'])) {
+			$data['sortfield'] = $this->wire()->pages->sortfields()->decode($data['sortfield'], '');
+		}
+
+		// convert connected field to guid
+		if(!empty($data['connectedFieldID'])) {
+			$field = $this->wire()->fields->get((int) $data['connectedFieldID']);
+			if($field) $data['connectedFieldID'] = $field->name;
 		}
 
 		// convert pages to guids
@@ -688,9 +717,9 @@ class Templates extends WireSaveableItems {
 		if($template->fieldgroup) $fieldgroupData = $template->fieldgroup->getExportData();
 		$data['fieldgroupFields'] = $fieldgroupData['fields'];
 		$data['fieldgroupContexts'] = $fieldgroupData['contexts'];
-		unset($data['_lazy'], $data['_exportMode']); 
+		unset($data['_lazy'], $data['_exportMode'], $data['_importMode']); 
 
-		$template->set('_exportMode', false); 
+		$template->removeQuietly('_exportMode'); 
 		return $data;
 	}
 
@@ -798,7 +827,7 @@ class Templates extends WireSaveableItems {
 		}
 
 		$template->errors('clear');
-		$template->set('_importMode', false); 
+		$template->removeQuietly('_importMode'); 
 
 		return $changes;
 	}

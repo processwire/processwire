@@ -297,6 +297,7 @@ class FieldtypeText extends Fieldtype {
 	 *
 	 */
 	public function ___importConfigData(Field $field, array $data) {
+		$data = parent::___importConfigData($field, $data);
 		if(isset($data['textformatters']) && is_array($data['textformatters'])) {
 			$errors = array();
 			foreach($data['textformatters'] as $className) {

@@ -988,9 +988,9 @@ class Field extends WireData implements Saveable, Exportable {
 
 		if(!$this->type) return null;
 		
-		// check access control
+		// check access control (skipped when exporting config, which must not vary by current user)
 		$locked = false;
-		if($this->useRoles && !$this->editable($page)) {
+		if($this->useRoles && !$this->type->get('_exportMode') && !$this->editable($page)) {
 			// $this->message("not editable: " . $this->name);
 			if(($this->flags & self::flagAccessEditor) && $this->viewable($page)) {
 				// Inputfield is viewable but not editable

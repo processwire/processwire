@@ -24,6 +24,7 @@ class WireTest_Templates extends WireTest {
 
 		$this->testCreateSaveDelete();
 		$this->testRawAndFresh();
+		$this->testExportImport();
 	}
 
 	public function finish() {
@@ -81,6 +82,55 @@ class WireTest_Templates extends WireTest {
 
 		$template->label = $savedLabel;
 		$template->cache_time = 123;
+	}
+
+	protected function testExportImport() {
+		$templates = $this->wire()->templates;
+		$template = $templates->get($this->templateName);
+		$role = $this->wire()->roles->get('guest');
+		$permission = $this->wire()->permissions->get('page-edit');
+		$field = $this->wire()->fields->get('title');
+
+		$template->useRoles = 1;
+		$template->set('roles', array($role->id));
+		$template->set('rolesPermissions', array("$role->id" => array("-$permission->id")));
+		$template->set('sortfield', '-title');
+		$template->set('connectedFieldID', $field->id);
+		$templates->save($template);
+
+		$tableData = $template->getTableData();
+		$this->check('sortfield stored as field ID', "-$field->id", (string) $tableData['data']['sortfield']);
+
+		$data = $templates->getExportData($template);
+		$this->check('export converts rolesPermissions to names', array('guest' => array('-page-edit')), $data['rolesPermissions']);
+		$this->check('export converts sortfield to field name', '-title', $data['sortfield']);
+		$this->check('export converts connectedFieldID to field name', 'title', $data['connectedFieldID']);
+		$this->check('export omits ns', false, array_key_exists('ns', $data));
+		$this->check('export omits childrenTemplatesID', false, array_key_exists('childrenTemplatesID', $data));
+
+		$changes = $templates->setImportData($template, $data);
+		$this->check('import of own export has no changes', array(), $changes);
+		$tableData = $template->getTableData();
+		$this->check('import leaves no _importMode in data', false, array_key_exists('_importMode', $tableData['data']));
+		$this->check('import leaves no _exportMode in data', false, array_key_exists('_exportMode', $tableData['data']));
+
+		// names convert back to IDs on import
+		$template->set('rolesPermissions', array());
+		$template->set('sortfield', '');
+		$template->set('connectedFieldID', 0);
+		$changes = $templates->setImportData($template, $data);
+		$this->check('import reports rolesPermissions change', true, isset($changes['rolesPermissions']));
+		$this->check('import converts rolesPermissions names to IDs', array("$role->id" => array("-$permission->id")), $template->rolesPermissions);
+		$this->check('import converts sortfield name', '-title', $template->sortfield);
+		$this->check('import converts connectedFieldID name to ID', $field->id, $template->connectedFieldID);
+
+		// unknown names are reported
+		$changes = $templates->setImportData($template, array(
+			'rolesPermissions' => array($this->name('missing_role') => array('page-edit')),
+			'connectedFieldID' => $this->name('missing_field'),
+		));
+		$this->check('import reports unknown role in rolesPermissions', 1, count($changes['rolesPermissions']['error']));
+		$this->check('import reports unknown connected field', 1, count($changes['connectedFieldID']['error']));
 	}
 
 	protected function firstTemplateIsTemplate() {

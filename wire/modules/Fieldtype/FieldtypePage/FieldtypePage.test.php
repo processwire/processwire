@@ -199,6 +199,21 @@ class WireTest_FieldtypePage extends WireTest {
 		if($p->id !== $page->id) $this->fail("Selector failed for page without field value: $name!=$refPage->name");
 		$this->li('Not-equals selector includes page without field value verified');
 
+		// export converts template IDs to names, import converts them back
+		$templates = $this->wire()->templates;
+		$ids = array($templates->get('home')->id, $templates->get('admin')->id);
+		$exportField = $this->wire()->fields->newField('FieldtypePage', $this->fieldName . '_export');
+		$exportField->set('template_ids', $ids);
+		$data = $exportField->getExportData();
+		$names = array_merge((array) $data['template_id'], array_values((array) $data['template_ids']));
+		sort($names);
+		$this->check('export converts template_id and template_ids to names', array('admin', 'home'), $names);
+		$data = $exportField->type->importConfigData($exportField, $data);
+		$importIds = array_merge((array) $data['template_id'], array_values((array) $data['template_ids']));
+		sort($importIds);
+		sort($ids);
+		$this->check('import converts template names back to IDs', $ids, array_map('intval', $importIds));
+
 		$this->testCountValidRefs();
 		$this->testTrashPageRefs();
 		$this->testTrashPageRefsChunkBoundary();
