@@ -128,7 +128,7 @@ class SchemaFilesFile extends Wire {
 			throw new WireException("Unable to create schema directory: $dir");
 		}
 		$tmp = $file . '.' . getmypid() . '.tmp';
-		if(file_put_contents($tmp, $contents, LOCK_EX) === false) {
+		if(!is_writable($dir) || file_put_contents($tmp, $contents, LOCK_EX) === false) {
 			throw new WireException("Unable to write schema file: $file");
 		}
 		$files->chmod($tmp);

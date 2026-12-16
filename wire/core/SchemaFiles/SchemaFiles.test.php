@@ -33,9 +33,11 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testApply();
 		$this->testConflict();
 		$this->testClone();
+		$this->testWriteBack();
 	}
 
 	public function finish() {
+		$this->schema->removeHooks();
 		$this->cleanup();
 		$this->wire()->config->schemaFiles = $this->configBefore;
 	}
@@ -305,5 +307,77 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->schema->export([ $clone->name ]);
 		$cloneUid = $api->uid($fields->get($clone->name));
 		$this->check('clone: export gives the clone its own uid', true, $cloneUid !== '' && $cloneUid !== $uid);
+	}
+
+	/**
+	 * Files follow fields as they are saved, renamed and deleted
+	 *
+	 */
+	protected function testWriteBack() {
+		$fields = $this->wire()->fields;
+		$file = $this->schema->file();
+		$api = $this->schema->fields();
+		$this->schema->addHooks();
+
+		$field = $fields->newField('FieldtypeText', $this->prefix . 'wb', 'Write back');
+		$field->maxlength = 80;
+		$fields->save($field);
+		$data = is_file($this->file('wb')) ? $file->read($this->file('wb')) : [];
+		$uid = isset($data['uid']) ? $data['uid'] : '';
+		$this->check('write-back: new field gets a file', [ $field->name, 80 ], [ $data['name'] ?? '', $data['maxlength'] ?? 0 ]);
+		$this->check('write-back: uid assigned in the same save', true, $uid !== '' && $uid === $fields->get($field->name)->get('uid'));
+		$this->check('write-back: synced after save', SchemaFiles::statusSynced, $this->status('wb'));
+
+		$field->label = 'Write back changed';
+		$field->columnWidth = 100;
+		$field->set('stripTags', 0);
+		$field->set('placeholder', '');
+		$fields->save($field);
+		$data = $file->read($this->file('wb'));
+		$this->check('write-back: file holds what the database stores (0 kept, blank and default width dropped)', [ true, 0, false, false ], [ array_key_exists('stripTags', $data), $data['stripTags'] ?? null, array_key_exists('placeholder', $data), array_key_exists('columnWidth', $data) ]);
+		$this->check('write-back: file follows a change', 'Write back changed', $data['label']);
+
+		$field->name = $this->prefix . 'wb2';
+		$fields->save($field);
+		$data = is_file($this->file('wb2')) ? $file->read($this->file('wb2')) : [];
+		$this->check('write-back: rename moves the file', [ true, false, $uid ], [ is_file($this->file('wb2')), is_file($this->file('wb')), $data['uid'] ?? '' ]);
+		$this->check('write-back: synced after rename', SchemaFiles::statusSynced, $this->status('wb2'));
+
+		// a file edit that was not applied is not overwritten by a save
+		$data['maxlength'] = 40;
+		$file->write($this->file('wb2'), $data);
+		$field->label = 'Saved over a pending file';
+		$fields->save($field);
+		$after = $file->read($this->file('wb2'));
+		$this->check('write-back: pending file edit is kept', [ 40, 'Write back changed' ], [ $after['maxlength'], $after['label'] ]);
+		$this->check('write-back: that is reported as a conflict', SchemaFiles::statusConflict, $this->status('wb2'));
+		$this->schema->export([ $field->name ]);
+		$this->check('write-back: export resolves it for the database', SchemaFiles::statusSynced, $this->status('wb2'));
+
+		// apply does not trigger a second write of its own file
+		$data = $file->read($this->file('wb2'));
+		$data['notes'] = 'From file';
+		$file->write($this->file('wb2'), $data);
+		$results = $this->schema->apply([ 'names' => [ $field->name ] ]);
+		$this->check('write-back: apply still works with hooks on', 'updated', $this->action($results, 'wb2'));
+
+		// clone and delete
+		$clone = $fields->clone($fields->get($field->name), $this->prefix . 'wb3');
+		$cloneData = is_file($this->file('wb3')) ? $file->read($this->file('wb3')) : [];
+		$this->check('write-back: clone gets its own file and uid', true, !empty($cloneData['uid']) && $cloneData['uid'] !== $uid);
+		$fields->delete($clone);
+		$this->check('write-back: delete removes the file', false, is_file($this->file('wb3')));
+		$this->check('write-back: deleted field is not reported', '', $this->status('wb3'));
+
+		// unsupported types and system fields are left alone
+		$options = $fields->newField('FieldtypeOptions', $this->prefix . 'wbopt', 'Options');
+		$fields->save($options);
+		$this->check('write-back: unsupported type gets no file or uid', [ false, '' ], [ is_file($this->file('wbopt')), $api->uid($options) ]);
+
+		$this->schema->removeHooks();
+		$field = $fields->get($this->prefix . 'wb2');
+		$field->label = 'Hooks removed';
+		$fields->save($field);
+		$this->check('write-back: no hooks means drift', SchemaFiles::statusDrift, $this->status('wb2'));
 	}
 }

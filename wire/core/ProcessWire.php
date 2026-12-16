@@ -835,6 +835,11 @@ class ProcessWire extends Wire {
 		$this->updater->ready();
 		unset($this->updater);
 		if($this->debug) Debug::saveTimer('boot.modules.autoload.ready'); 
+		if($this->wire()->config->schemaFiles) {
+			$schemaFiles = new SchemaFiles(); // work in progress
+			$this->wire($schemaFiles);
+			$schemaFiles->addHooks();
+		}
 		if(!empty($_SERVER['argv']) && php_sapi_name() === 'cli') {
 			$cli = new ProcessWireCli($this);
 			$cli->addCli('docs', 'WireApiDocs', 'ProcessWire API docs');

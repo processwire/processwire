@@ -72,6 +72,24 @@ class SchemaFiles extends Wire implements CliModule {
 	protected $state = null;
 
 	/**
+	 * Greater than 0 while export or apply is saving items itself, so that write-back stays out of the way
+	 *
+	 * Static because the hooks and the command can be on different instances.
+	 *
+	 * @var int
+	 *
+	 */
+	protected static $suspended = 0;
+
+	/**
+	 * The write-back hooks added by this instance, each `[ object hooked, hook ID ]`
+	 *
+	 * @var array
+	 *
+	 */
+	protected $hookIds = [];
+
+	/**
 	 * Is the feature enabled?
 	 *
 	 * @return bool
@@ -344,31 +362,22 @@ class SchemaFiles extends Wire implements CliModule {
 		$api = $this->fields();
 		$api->reset();
 		$results = [];
-		$filesByUid = [];
-		foreach($this->readFieldFiles() as $file => $info) {
-			if(!empty($info['data']['uid'])) $filesByUid[$info['data']['uid']][] = $file;
-		}
-		foreach($this->wire()->fields->getAll() as $field) {
-			if(count($names) && !in_array($field->name, $names, true)) continue;
-			$reason = $api->getUnsupportedReason($field);
-			if($reason !== '') {
-				if(count($names)) $results[] = [ 'name' => $field->name, 'action' => 'skipped', 'note' => $reason ];
-				continue;
-			}
-			$api->assignUid($field);
-			$data = $api->export($field);
-			$file = $this->path('fields') . $field->name . '.php';
-			$written = $this->file()->write($file, $data, "Schema file for field \"$field->name\"");
-			$note = '';
-			if(isset($filesByUid[$data['uid']])) {
-				foreach($filesByUid[$data['uid']] as $oldFile) {
-					if($oldFile === $file) continue;
-					$this->wire()->files->unlink($oldFile);
-					$note = 'removed ' . basename($oldFile);
+		self::$suspended++;
+		try {
+			foreach($this->wire()->fields->getAll() as $field) {
+				if(count($names) && !in_array($field->name, $names, true)) continue;
+				$reason = $api->getUnsupportedReason($field);
+				if($reason !== '') {
+					if(count($names)) $results[] = [ 'name' => $field->name, 'action' => 'skipped', 'note' => $reason ];
+					continue;
 				}
+				$api->assignUid($field);
+				$note = '';
+				$written = $this->writeFieldFile($field, $note);
+				$results[] = [ 'name' => $field->name, 'action' => $written ? 'written' : 'unchanged', 'note' => $note ];
 			}
-			$this->state()->set('field', $data);
-			$results[] = [ 'name' => $field->name, 'action' => $written ? 'written' : 'unchanged', 'note' => $note ];
+		} finally {
+			self::$suspended--;
 		}
 		foreach($names as $name) {
 			if(!$this->wire()->fields->get($name)) $results[] = [ 'name' => $name, 'action' => 'skipped', 'note' => 'no such field' ];
@@ -395,6 +404,8 @@ class SchemaFiles extends Wire implements CliModule {
 		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false ], $options);
 		$api = $this->fields();
 		$results = [];
+
+		self::$suspended++;
 
 		foreach($this->readFieldFiles() as $file => $info) {
 
@@ -453,6 +464,8 @@ class SchemaFiles extends Wire implements CliModule {
 			$results[] = $result;
 		}
 
+		self::$suspended--;
+
 		return $results;
 	}
 
@@ -470,6 +483,179 @@ class SchemaFiles extends Wire implements CliModule {
 		if($status === self::statusAdopt) return $past ? 'adopted' : 'adopt';
 		if($item['field'] && $item['field']->name !== $item['fileData']['name']) return $past ? 'renamed' : 'rename';
 		return $past ? 'updated' : 'update';
+	}
+
+	/**
+	 * Write the schema file of one field from the database and record it as synced
+	 *
+	 * Removes a file the same field has under another name, which is what a rename leaves.
+	 *
+	 * @param Field $field Field that has a uid
+	 * @param string $note Populated with a note about what else was done
+	 * @return bool True if the file was written, false if it already had these contents
+	 * @throws WireException if the file cannot be written
+	 *
+	 */
+	protected function writeFieldFile(Field $field, &$note = '') {
+		$data = $this->fields()->export($field);
+		$file = $this->path('fields') . $field->name . '.php';
+		$written = $this->file()->write($file, $data, "Schema file for field \"$field->name\"");
+		foreach($this->getFieldFilesByUid($data['uid']) as $oldFile) {
+			if($oldFile === $file) continue;
+			$this->wire()->files->unlink($oldFile);
+			$note = 'removed ' . basename($oldFile);
+		}
+		$this->state()->set('field', $data);
+		return $written;
+	}
+
+	/**
+	 * Get the field files that have the given uid
+	 *
+	 * @param string $uid
+	 * @return array Filenames
+	 *
+	 */
+	protected function getFieldFilesByUid($uid) {
+		$files = [];
+		if($uid === '') return $files;
+		foreach($this->readFieldFiles() as $file => $info) {
+			if(isset($info['data']['uid']) && $info['data']['uid'] === $uid) $files[] = $file;
+		}
+		return $files;
+	}
+
+	/**
+	 * Add the hooks that keep schema files current as fields are saved, renamed and deleted
+	 *
+	 * Does nothing if the `writeBack` setting is false.
+	 *
+	 */
+	public function addHooks() {
+		if($this->getSetting('writeBack') === false || count($this->hookIds)) return;
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$this->hookIds[] = [ $fields, $fields->addHookBefore('saveReady', $this, 'hookFieldSaveReady') ];
+		$this->hookIds[] = [ $fields, $fields->addHookAfter('saved', $this, 'hookFieldSaved') ];
+		$this->hookIds[] = [ $fields, $fields->addHookAfter('deleted', $this, 'hookFieldDeleted') ];
+		$this->hookIds[] = [ $templates, $templates->addHookAfter('renamed', $this, 'hookTemplateRenamed') ];
+	}
+
+	/**
+	 * Remove the hooks added by addHooks()
+	 *
+	 */
+	public function removeHooks() {
+		foreach($this->hookIds as $hook) $hook[0]->removeHook($hook[1]);
+		$this->hookIds = [];
+	}
+
+	/**
+	 * Hook before Fields::saveReady: give the field a uid if it needs one
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookFieldSaveReady(HookEvent $event) {
+		if(self::$suspended) return;
+		$field = $event->arguments(0);
+		$api = $this->fields();
+		if(!$field instanceof Field || !$field->type || $api->isSystem($field)) return;
+		if($api->getUnsupportedReason($field) !== '') return;
+		$api->reset();
+		$uid = $api->uid($field);
+		$owner = $api->getByUid($uid);
+		if($uid === '' || ($owner && $owner->id !== $field->id)) $field->set('uid', $api->newUid());
+	}
+
+	/**
+	 * Hook after Fields::saved: write the field's file
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookFieldSaved(HookEvent $event) {
+		if(self::$suspended) return;
+		$field = $event->arguments(0);
+		if($field instanceof Field) $this->writeBack($field);
+	}
+
+	/**
+	 * Hook after Fields::deleted: remove the field's file
+	 *
+	 * A removed file does not delete the field anywhere else. That will take a step file,
+	 * which is not implemented yet.
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookFieldDeleted(HookEvent $event) {
+		if(self::$suspended) return;
+		$field = $event->arguments(0);
+		if(!$field instanceof Field) return;
+		$uid = $this->fields()->uid($field);
+		$this->fields()->reset();
+		if($uid === '') return;
+		foreach($this->getFieldFilesByUid($uid) as $file) {
+			if(!$this->wire()->files->unlink($file)) $this->warning("Schema file " . basename($file) . " could not be removed");
+		}
+		$this->state()->remove('field', $uid);
+	}
+
+	/**
+	 * Hook after Templates::renamed: rewrite the field files that refer to the template
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookTemplateRenamed(HookEvent $event) {
+		if(self::$suspended) return;
+		foreach($this->getItems() as $item) {
+			if($item['status'] === self::statusDrift) $this->writeBack($item['field']);
+		}
+	}
+
+	/**
+	 * Bring a field's schema file up to date after the field was saved
+	 *
+	 * The file is left alone when it has changes that were not applied yet, since writing it
+	 * would discard them. If the file cannot be written a warning is shown, and status
+	 * reports the field as drift until it is exported.
+	 *
+	 * @param Field $field
+	 * @return bool True if the file is current afterwards
+	 *
+	 */
+	public function writeBack(Field $field) {
+		$api = $this->fields();
+		$api->reset();
+		if($api->getUnsupportedReason($field) !== '') return false;
+		$uid = $api->uid($field);
+		if($uid === '') return false;
+		$data = $api->export($field);
+		$base = $this->state()->get('field', $uid);
+		foreach($this->getFieldFilesByUid($uid) as $file) {
+			try {
+				$fileData = $this->file()->read($file);
+			} catch(WireException $e) {
+				continue;
+			}
+			if($this->same($fileData, $data)) continue;
+			if($base === null || !$this->same($fileData, $base)) {
+				$this->warning(
+					"Schema file " . basename($file) . " has changes that were not applied, so it was not updated. " .
+					"Run 'schema diff $field->name' to compare."
+				);
+				return false;
+			}
+		}
+		try {
+			$this->writeFieldFile($field);
+		} catch(WireException $e) {
+			$this->warning("Field \"$field->name\" was saved, but its schema file was not: " . $e->getMessage());
+			return false;
+		}
+		return true;
 	}
 
 	/**

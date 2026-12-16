@@ -233,7 +233,11 @@ class SchemaFilesFields extends Wire {
 	 */
 	protected function storedData(Field $field) {
 		$row = $field->getTableData();
-		$data = wireDecodeJSON(wireEncodeJSON($row['data']));
+		$data = $row['data'];
+		// the same as Fields::encodeData(), so that a field exports the same before and after it is reloaded
+		if(isset($data['collapsed']) && $data['collapsed'] === 0) unset($data['collapsed']);
+		if(isset($data['columnWidth']) && (empty($data['columnWidth']) || $data['columnWidth'] == 100)) unset($data['columnWidth']);
+		$data = wireDecodeJSON(wireEncodeJSON($data, 0));
 		return is_array($data) ? $data : [];
 	}
 
