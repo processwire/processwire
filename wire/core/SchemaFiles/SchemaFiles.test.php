@@ -36,6 +36,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testWriteBack();
 		$this->testOptions();
 		$this->testRepeater();
+		$this->testDelete();
 	}
 
 	public function finish() {
@@ -682,5 +683,78 @@ class WireTest_SchemaFiles extends WireTest {
 			$template->fieldgroup->remove($field);
 			$template->fieldgroup->save();
 		}
+	}
+
+	/**
+	 * Deletes: a field whose file was removed since the last sync
+	 *
+	 */
+	protected function testDelete() {
+		$fields = $this->wire()->fields;
+		$file = $this->schema->file();
+		$files = $this->wire()->files;
+		$p = $this->prefix;
+
+		foreach([ 'del_a', 'del_b', 'del_c' ] as $name) {
+			$file->write($this->file($name), [ 'name' => "$p$name", 'type' => 'FieldtypeText', 'label' => $name ]);
+		}
+		$this->schema->apply();
+
+		// a field that never had a file is not a candidate
+		$never = $fields->newField('FieldtypeText', "{$p}del_never", 'Never had a file');
+		$fields->save($never);
+
+		// in use by a template, with a value
+		$page = $this->getTestPage();
+		$template = $page->template;
+		$template->fieldgroup->add($fields->get("{$p}del_a"));
+		$template->fieldgroup->save();
+		$page->of(false);
+		$page->set("{$p}del_a", 'value');
+		$page->save("{$p}del_a");
+
+		$files->unlink($this->file('del_a'));
+		$this->check('delete: removed file shows as missing', SchemaFiles::statusMissing, $this->status('del_a'));
+		$results = $this->schema->apply();
+		$this->check('delete: reported and left alone without the option', [ true, true ], [ strpos($this->action($results, 'del_a'), 'missing: its schema file was removed') === 0, $fields->get("{$p}del_a") instanceof Field ]);
+		$this->check('delete: field that never had a file is not reported', '', $this->action($results, 'del_never'));
+		$results = $this->schema->apply([ 'allowDelete' => true, 'dryRun' => true ]);
+		$this->check('delete: dry run names the templates', "would delete: and be removed from $template->name", $this->action($results, 'del_a'));
+		$this->check('delete: dry run deletes nothing', true, $fields->get("{$p}del_a") instanceof Field);
+
+		// changed in the database since the last sync
+		$field = $fields->get("{$p}del_b");
+		$field->label = 'Changed here';
+		$fields->save($field);
+		$files->unlink($this->file('del_b'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('delete: deleted, and removed from its template', [ "deleted: removed from $template->name", null, false ], [ $this->action($results, 'del_a'), $fields->get("{$p}del_a"), $template->fieldgroup->hasField("{$p}del_a") ]);
+		$this->check('delete: field changed in the database is kept', [ true, true ], [ strpos($this->action($results, 'del_b'), 'missing: not deleted because the database changed') === 0, $fields->get("{$p}del_b") instanceof Field ]);
+		$this->check('delete: others untouched', [ true, true ], [ $fields->get("{$p}del_c") instanceof Field, $fields->get("{$p}del_never") instanceof Field ]);
+		$this->check('delete: no longer reported', '', $this->status('del_a'));
+		$results = $this->schema->apply([ 'allowDelete' => true, 'force' => true ]);
+		$this->check('delete: changed field deleted with force', [ 'deleted', null ], [ $this->action($results, 'del_b'), $fields->get("{$p}del_b") ]);
+
+		if(!$this->wire()->modules->isInstalled('FieldtypeRepeater')) return;
+
+		// a field that a repeater contains
+		$file->write($this->file('del_rp'), [ 'name' => "{$p}del_rp", 'type' => 'FieldtypeRepeater', 'label' => 'Repeater', 'repeaterFields' => [ "{$p}del_c" ], 'fieldContexts' => [] ]);
+		$this->schema->apply();
+		$data = $file->read($this->file('del_rp'));
+		$files->unlink($this->file('del_c'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('delete: field a repeater still lists is kept', [ true, true ], [ strpos($this->action($results, 'del_c'), 'blocked: not deleted because field') === 0, $fields->get("{$p}del_c") instanceof Field ]);
+		$data['repeaterFields'] = [];
+		$file->write($this->file('del_rp'), $data);
+		$results = $this->schema->apply([ 'allowDelete' => true, 'dryRun' => true ]);
+		$this->check('delete: dry run sees that the repeater file lets go of it', 'would delete', $this->action($results, 'del_c'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('delete: deleted once the repeater lets go of it', [ 'deleted', null ], [ $this->action($results, 'del_c'), $fields->get("{$p}del_c") ]);
+
+		// the repeater itself, with what it generated
+		$templateName = $fields->get("{$p}del_rp")->getRepeaterTemplate()->name;
+		$files->unlink($this->file('del_rp'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('delete: repeater deleted with its template', [ 'deleted', null, null ], [ $this->action($results, 'del_rp'), $fields->get("{$p}del_rp"), $this->wire()->templates->get($templateName) ]);
 	}
 }

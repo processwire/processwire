@@ -446,20 +446,22 @@ class SchemaFiles extends Wire implements CliModule {
 	 * Make the database match the schema files
 	 *
 	 * Creates fields that have a file and no database item, changes settings, and renames.
-	 * Never deletes a field and never changes a field's type. Items where the database changed
-	 * since the last sync (drift, conflict) are left alone unless the `force` option is used.
+	 * Never changes a field's type. Items where the database changed since the last sync (drift,
+	 * conflict) are left alone unless the `force` option is used. A field whose file was removed
+	 * since the last sync is reported, and deleted only with the `allowDelete` option.
 	 *
 	 * @param array $options
 	 *  - `names` (array): Only apply the files for these field names (default=[] for all)
 	 *  - `dryRun` (bool): Report what would be done without doing it (default=false)
 	 *  - `force` (bool): Also apply files where the database has changed since the last sync (default=false)
 	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option (default=false)
+	 *  - `allowDelete` (bool): Delete the fields whose file was removed since the last sync, with their values (default=false)
 	 * @return array Results, each `[ 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
 	public function apply(array $options = []) {
 
-		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false ], $options);
+		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false, 'allowDelete' => false ], $options);
 		$api = $this->fields();
 		$results = [];
 
@@ -543,9 +545,116 @@ class SchemaFiles extends Wire implements CliModule {
 
 		$results = array_values($results);
 
+		foreach($this->applyDeletes($options) as $result) $results[] = $result;
+
 		self::$suspended--;
 
 		return $results;
+	}
+
+	/**
+	 * Delete the fields whose schema file was removed since the last sync
+	 *
+	 * Only a field that had a file when it was last synced on this installation is deleted, and
+	 * only with the `allowDelete` option. Without it they are reported and left alone. The field
+	 * is removed from the templates that use it first, and its values are deleted with it. A field
+	 * that a Repeater's schema file still lists is not deleted.
+	 *
+	 * @param array $options As given to apply()
+	 * @return array Results
+	 *
+	 */
+	protected function applyDeletes(array $options) {
+
+		$api = $this->fields();
+		$fields = $this->wire()->fields;
+		$results = [];
+		$missing = [];
+
+		foreach($this->getItems() as $item) {
+			if($item['status'] !== self::statusMissing) continue;
+			if(count($options['names']) && !in_array($item['name'], $options['names'], true)) continue;
+			// repeaters first, since they can contain the other fields
+			if(wireInstanceOf($item['field']->type, 'FieldtypeRepeater')) array_unshift($missing, $item); else $missing[] = $item;
+		}
+
+		foreach($missing as $item) {
+
+			/** @var Field $field */
+			$field = $item['field'];
+			$result = [ 'name' => $item['name'], 'action' => self::statusMissing, 'note' => '' ];
+			$templates = [];
+			$owner = '';
+
+			foreach($field->getFieldgroups() as $fieldgroup) {
+				$repeater = $this->getFieldgroupOwner($fieldgroup);
+				if($repeater && $repeater->id !== $field->id) {
+					// in a dry run the repeater's file may already leave the field out, which apply would act on first
+					$listed = true;
+					foreach($options['dryRun'] ? $this->getFieldFilesByUid($api->uid($repeater)) : [] as $file) {
+						$fileData = $this->file()->read($file);
+						$listed = isset($fileData['repeaterFields']) && in_array($field->name, (array) $fileData['repeaterFields'], true);
+					}
+					if($listed) $owner = $repeater->name;
+				}
+				// the template a repeater generated is not one to name
+				if($repeater) continue;
+				foreach($fieldgroup->getTemplates() as $template) $templates[] = $template->name;
+			}
+
+			if(!$options['allowDelete']) {
+				$result['note'] = 'its schema file was removed, apply with allow-delete to delete the field and its values';
+			} else if($api->isSystem($field)) {
+				$result['action'] = self::statusBlocked;
+				$result['note'] = 'a system field is not deleted';
+			} else if($owner !== '') {
+				$result['action'] = self::statusBlocked;
+				$result['note'] = "not deleted because field \"$owner\" still contains it";
+			} else if(!$options['force'] && !$this->same($api->export($field), (array) $this->state()->get('field', $item['uid']))) {
+				$result['note'] = 'not deleted because the database changed since the last sync (apply with force)';
+			} else {
+				$note = count($templates) ? 'removed from ' . implode(', ', $templates) : '';
+				if($options['dryRun']) {
+					$result['action'] = 'would delete';
+					$result['note'] = $note === '' ? '' : "and be $note";
+				} else {
+					try {
+						foreach($field->getFieldgroups() as $fieldgroup) {
+							$fieldgroup->remove($field);
+							$fieldgroup->save();
+						}
+						$fields->delete($field);
+						$this->state()->remove('field', $item['uid']);
+						$api->reset();
+						$result['action'] = 'deleted';
+						$result['note'] = $note;
+					} catch(\Exception $e) {
+						$result['action'] = self::statusBlocked;
+						$result['note'] = $e->getMessage();
+					}
+				}
+			}
+
+			$results[] = $result;
+		}
+
+		return $results;
+	}
+
+	/**
+	 * Get the Repeater or FieldsetPage field that generated the given fieldgroup
+	 *
+	 * @param Fieldgroup $fieldgroup
+	 * @return Field|null
+	 *
+	 */
+	protected function getFieldgroupOwner(Fieldgroup $fieldgroup) {
+		foreach($this->wire()->fields->getAll() as $field) {
+			if(!wireInstanceOf($field->type, 'FieldtypeRepeater')) continue;
+			$template = $this->wire()->templates->get((int) $field->get('template_id'));
+			if($template && (int) $template->fieldgroup->id === (int) $fieldgroup->id) return $field;
+		}
+		return null;
 	}
 
 	/**
@@ -666,8 +775,7 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Hook after Fields::deleted: remove the field's file
 	 *
-	 * A removed file does not delete the field anywhere else. That will take a step file,
-	 * which is not implemented yet.
+	 * Elsewhere the field then shows as missing, and apply deletes it when deletes are allowed.
 	 *
 	 * @param HookEvent $event
 	 *
@@ -722,11 +830,8 @@ class SchemaFiles extends Wire implements CliModule {
 		$fieldgroup = $event->arguments(0);
 		if(!$fieldgroup instanceof Fieldgroup) $fieldgroup = $event->arguments(1);
 		if(!$fieldgroup instanceof Fieldgroup || !$fieldgroup->id) return;
-		foreach($this->wire()->fields->getAll() as $field) {
-			if(!wireInstanceOf($field->type, 'FieldtypeRepeater')) continue;
-			$template = $this->wire()->templates->get((int) $field->get('template_id'));
-			if($template && (int) $template->fieldgroup->id === (int) $fieldgroup->id) $this->writeBack($field);
-		}
+		$field = $this->getFieldgroupOwner($fieldgroup);
+		if($field) $this->writeBack($field);
 	}
 
 	/**
@@ -863,7 +968,7 @@ class SchemaFiles extends Wire implements CliModule {
 		} else if($command === 'apply') {
 			$results = $this->apply([
 				'names' => $names, 'dryRun' => isset($flags['dry-run']), 'force' => isset($flags['force']),
-				'allowDestructive' => isset($flags['allow-destructive']),
+				'allowDestructive' => isset($flags['allow-destructive']), 'allowDelete' => isset($flags['allow-delete']),
 			]);
 			$this->cliResults($results, 'Nothing to apply');
 
@@ -925,7 +1030,7 @@ class SchemaFiles extends Wire implements CliModule {
 		return [
 			'status [--all] [--json]' => 'Show where each schema file stands against the database',
 			'diff [name…]' => 'Show the settings that differ between files and database',
-			'apply [--dry-run] [--force] [--allow-destructive] [name…]' => 'Make the database match the files',
+			'apply [--dry-run] [--force] [--allow-destructive] [--allow-delete] [name…]' => 'Make the database match the files',
 			'export --all | name…' => 'Write fields from the database to files',
 			'lint' => 'Check the files for problems',
 		];
