@@ -319,7 +319,8 @@ abstract class WireSaveableItems extends Wire implements \IteratorAggregate {
 		$binds = array();
 		$namePrevious = false;
 		
-		if($id && $item->isChanged('name')) {
+		// an item created earlier in this request has no change tracking, so its name is checked too
+		if($id && ($item->isChanged('name') || !$item->trackChanges())) {
 			$query = $database->prepare("SELECT name FROM `$table` WHERE id=:id");
 			$query->bindValue(':id', $id, \PDO::PARAM_INT);
 			$query->execute();

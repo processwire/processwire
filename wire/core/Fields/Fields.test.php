@@ -82,6 +82,22 @@ class WireTest_Fields extends WireTest {
 		$this->check('save() updates existing field', true, $fields->save($unsaved));
 		$this->check('save() persisted updated label', 'Updated Unsaved Test Field', $fields->get($unsavedName)->label);
 
+		// renaming a field that was created in this request fires the rename hooks
+		$renames = [];
+		$hookId = $fields->addHookAfter('renamed', function(HookEvent $event) use(&$renames) {
+			$renames[] = $event->arguments(1) . '>' . $event->arguments(2);
+		});
+		$renamedName = $this->name('renamed');
+		$unsaved->name = $renamedName;
+		$fields->save($unsaved);
+		$this->check('save() renames field', true, $fields->get($renamedName) instanceof Field);
+		$unsaved->name = $unsavedName;
+		$fields->save($unsaved);
+		$unsaved->label = 'Updated Unsaved Test Field';
+		$fields->save($unsaved);
+		$fields->removeHook($hookId);
+		$this->check('renamed() hook called once per rename', [ "$unsavedName>$renamedName", "$renamedName>$unsavedName" ], $renames);
+
 		$arrayName = $this->name('array');
 		$arrayField = $fields->new(array(
 			'type' => 'textarea',
