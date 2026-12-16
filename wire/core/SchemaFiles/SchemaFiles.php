@@ -176,6 +176,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 * Get schema data in the form used for comparison: no uid, and with the settings every item has
 	 *
 	 * A hand-written file may leave out "label" and "flags", which is the same as blank and 0,
+	 * may have a "collapsed" of 0 or a "columnWidth" of 100, which is the same as neither,
 	 * and may have settings that are indexed by name in any order.
 	 *
 	 * @param array $data
@@ -186,6 +187,7 @@ class SchemaFiles extends Wire implements CliModule {
 		unset($data['uid']);
 		if(!isset($data['label'])) $data['label'] = '';
 		if(!isset($data['flags'])) $data['flags'] = 0;
+		$data = $this->fields()->withoutDefaults($data);
 		foreach($data as $key => $value) {
 			if(is_array($value)) $data[$key] = $this->sortKeyed($value);
 		}

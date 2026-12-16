@@ -2141,7 +2141,7 @@ class FieldtypeRepeater extends Fieldtype implements ConfigurableModule, Fieldty
 				/** @var Field $f */
 				if(array_key_exists($f->name, $items)) continue;
 				$removed[] = $f;
-				if(empty($options['allowDestructive']) && $fields->getNumRows($f, [ 'template' => $template ]) > 0) {
+				if(empty($options['allowDestructive']) && $schemaFields->hasValues($f, $template)) {
 					throw new WireException(
 						"would remove field \"$f->name\" and the values it has in repeater items " .
 						"(allow destructive changes to proceed)"

@@ -384,6 +384,17 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('write-back: delete removes the file', false, is_file($this->file('wb3')));
 		$this->check('write-back: deleted field is not reported', '', $this->status('wb3'));
 
+		// the field editor submits "collapsed" as the string "0", which is stored, where integer 0 is not
+		$field = $fields->get($this->prefix . 'wb2');
+		$field->set('collapsed', '0');
+		$fields->save($field);
+		$data = $file->read($this->file('wb2'));
+		$fresh = $api->export($fields->getFresh($field->id));
+		$this->check('write-back: collapsed of 0 is in neither the file nor a later export', [ false, false ], [ array_key_exists('collapsed', $data), array_key_exists('collapsed', $fresh) ]);
+		$file->write($this->file('wb2'), array_merge($data, [ 'collapsed' => 0, 'columnWidth' => 100 ]));
+		$this->check('write-back: a file with collapsed 0 and columnWidth 100 is the same', SchemaFiles::statusSynced, $this->status('wb2'));
+		$file->write($this->file('wb2'), $data);
+
 		// a type that opts out is left alone
 		$text = $this->wire()->fieldtypes->get('FieldtypeText');
 		$hookId = $text->addHookAfter('getSchemaData', function(HookEvent $event) { $event->return = false; });
@@ -587,6 +598,16 @@ class WireTest_SchemaFiles extends WireTest {
 		$page->get("{$p}rp")->add($item);
 		$page->save("{$p}rp");
 
+		// a field whose rows are all blank, which a language field stores for an empty value, has no values
+		$data['repeaterFields'] = [ "{$p}rp_a", "{$p}rp_b", 'title' ];
+		$file->write($this->file('rp'), $data);
+		$this->schema->apply();
+		$this->wire()->pages->getFresh($item->id)->save();
+		$data['repeaterFields'] = [ "{$p}rp_a", "{$p}rp_b" ];
+		$file->write($this->file('rp'), $data);
+		$results = $this->schema->apply();
+		$this->check('repeater: field with only blank values removed', [ 'updated', [ [ "{$p}rp_a", "{$p}rp_b" ], true ] ], [ $this->action($results, 'rp'), $state("{$p}rp") ]);
+
 		$data['repeaterFields'] = [ "{$p}rp_b" ];
 		$file->write($this->file('rp'), $data);
 		$results = $this->schema->apply([ 'dryRun' => true ]);
@@ -596,7 +617,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('repeater: field and value still there', [ [ [ "{$p}rp_a", "{$p}rp_b" ], true ], 'kept' ], [ $state("{$p}rp"), $this->wire()->pages->getFresh($item->id)->get("{$p}rp_a") ]);
 		$results = $this->schema->apply([ 'allowDestructive' => true ]);
 		$this->check('repeater: removed when allowed', [ 'updated', [ [ "{$p}rp_b" ], true ] ], [ $this->action($results, 'rp'), $state("{$p}rp") ]);
-		$this->check('repeater: value gone', 0, (int) $fields->getNumRows($fields->get("{$p}rp_a")));
+		$this->check('repeater: value gone', 0, (int) $fields->getNumRows($fields->get("{$p}rp_a"), [ 'template' => $fields->get("{$p}rp")->getRepeaterTemplate() ]));
 
 		// data that cannot be applied
 		$bad = $data;

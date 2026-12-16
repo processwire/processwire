@@ -290,6 +290,36 @@ class SchemaFilesFields extends Wire {
 	}
 
 	/**
+	 * Does the given field have any values on pages that use the given template?
+	 *
+	 * Rows in which every column is blank or null do not count. A language field stores such a
+	 * row for a page whose value is empty.
+	 *
+	 * @param Field $field
+	 * @param Template $template
+	 * @return bool
+	 *
+	 */
+	public function hasValues(Field $field, Template $template) {
+		if(!$field->type || !count($field->type->getDatabaseSchema($field))) return false;
+		$database = $this->wire()->database;
+		$table = $database->escapeTable($field->getTable());
+		if(!$database->tableExists($table)) return false;
+		$query = $database->prepare("SELECT f.* FROM `$table` f JOIN pages p ON p.id=f.pages_id WHERE p.templates_id=:templates_id");
+		$query->bindValue(':templates_id', (int) $template->id, \PDO::PARAM_INT);
+		$query->execute();
+		$found = false;
+		while(!$found && ($row = $query->fetch(\PDO::FETCH_ASSOC))) {
+			unset($row['pages_id'], $row['sort']);
+			foreach($row as $value) {
+				if($value !== null && $value !== '') $found = true;
+			}
+		}
+		$query->closeCursor();
+		return $found;
+	}
+
+	/**
 	 * Get the data stored for a field, as it would be read back from the database
 	 *
 	 * @param Field $field
@@ -299,11 +329,26 @@ class SchemaFilesFields extends Wire {
 	protected function storedData(Field $field) {
 		$row = $field->getTableData();
 		$data = $row['data'];
-		// the same as Fields::encodeData(), so that a field exports the same before and after it is reloaded
-		if(isset($data['collapsed']) && $data['collapsed'] === 0) unset($data['collapsed']);
-		if(isset($data['columnWidth']) && (empty($data['columnWidth']) || $data['columnWidth'] == 100)) unset($data['columnWidth']);
+		// encoded the same way as Fields::encodeData(), so that a field exports the same before and after it is reloaded
 		$data = wireDecodeJSON(wireEncodeJSON($data, 0));
-		return is_array($data) ? $data : [];
+		return is_array($data) ? $this->withoutDefaults($data) : [];
+	}
+
+	/**
+	 * Remove the settings that are the same as not being set at all
+	 *
+	 * Fields::encodeData() leaves out a "collapsed" of integer 0 and a "columnWidth" of 0 or 100,
+	 * but it stores a "collapsed" of string "0" (which the field editor submits) as 0. So a field
+	 * can have either in its row with the same meaning, and schema data has neither.
+	 *
+	 * @param array $data Field settings, stored or from a schema file
+	 * @return array
+	 *
+	 */
+	public function withoutDefaults(array $data) {
+		if(array_key_exists('collapsed', $data) && (int) $data['collapsed'] === 0 && !is_array($data['collapsed'])) unset($data['collapsed']);
+		if(array_key_exists('columnWidth', $data) && (empty($data['columnWidth']) || $data['columnWidth'] == 100)) unset($data['columnWidth']);
+		return $data;
 	}
 
 	/**
@@ -371,7 +416,7 @@ class SchemaFilesFields extends Wire {
 		$reason = $this->getUnsupportedReason($field);
 		if($reason !== '') throw new WireException($reason);
 
-		$new = $data;
+		$new = $this->withoutDefaults($data);
 		unset($new['uid'], $new['name'], $new['type'], $new['label'], $new['flags']);
 
 		$schemaData = null;
