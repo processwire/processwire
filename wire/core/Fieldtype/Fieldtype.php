@@ -51,6 +51,8 @@
  * @method void install()
  * @method void uninstall()
  * @method array getFieldSetups()
+ * @method array|null|false getSchemaData(Field $field)
+ * @method void applySchemaData(Field $field, array $data, array $options = [])
  * 
  * @property bool $_exportMode True when Fieldtype is exporting config data, false otherwise.  #pw-internal
  * @property string $name Name of Fieldtype module. #pw-group-other
@@ -363,6 +365,64 @@ abstract class Fieldtype extends WireData implements Module {
 		return $inputfields;
 	}
 	
+	/**
+	 * Get schema data for the given field, beyond what is stored with the field itself
+	 *
+	 * WORK IN PROGRESS: part of the schema files feature (see the SchemaFiles class), and the
+	 * name, arguments and return value may change.
+	 *
+	 * The return value tells schema files whether and how fields of this type can be managed:
+	 *
+	 * - `null` (default): No statement. Core Fieldtypes that keep all of their configuration with
+	 *   the field are managed anyway; fields of other types are left unmanaged.
+	 * - `array`: This Fieldtype supports schema files. Return an empty array when all configuration
+	 *   is stored with the field. Otherwise return the configuration kept elsewhere (such as the
+	 *   options of an Options field), in a form that is the same on every installation. The same
+	 *   keys must be returned for a new field as for an existing one, and they must not collide
+	 *   with the field's own settings.
+	 * - `false`: Fields of this type cannot be managed by schema files.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @return array|null|false
+	 * @since 3.0.279
+	 * @see Fieldtype::applySchemaData()
+	 *
+	 */
+	public function ___getSchemaData(Field $field) {
+		return null;
+	}
+
+	/**
+	 * Make the given field match the given schema data
+	 *
+	 * WORK IN PROGRESS: part of the schema files feature (see the SchemaFiles class), and the
+	 * name, arguments and return value may change.
+	 *
+	 * Only called for Fieldtypes that return a non-empty array from `getSchemaData()`, and `$data`
+	 * has the same keys. Throw a WireException when the data cannot be applied.
+	 *
+	 * Options:
+	 *
+	 * - `dryRun` (bool): Only check whether the data can be applied, and change nothing. The
+	 *   field may be new and not yet saved in this case.
+	 * - `allowDestructive` (bool): When false, do not remove anything that page data depends on,
+	 *   and throw when the data asks for that.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @param array $data As returned by getSchemaData(), from a schema file
+	 * @param array $options
+	 * @throws WireException
+	 * @since 3.0.279
+	 * @see Fieldtype::getSchemaData()
+	 *
+	 */
+	public function ___applySchemaData(Field $field, array $data, array $options = []) {
+	}
+
 	/**
 	 * Export configuration values for external consumption
 	 *

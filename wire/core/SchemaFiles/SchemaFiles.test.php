@@ -34,6 +34,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testConflict();
 		$this->testClone();
 		$this->testWriteBack();
+		$this->testOptions();
 	}
 
 	public function finish() {
@@ -46,7 +47,12 @@ class WireTest_SchemaFiles extends WireTest {
 		$fields = $this->wire()->fields;
 		$database = $this->wire()->database;
 		foreach($fields->getAll() as $field) {
-			if(strpos($field->name, $this->prefix) === 0) $fields->delete($field);
+			if(strpos($field->name, $this->prefix) !== 0) continue;
+			foreach($field->getFieldgroups() as $fieldgroup) {
+				$fieldgroup->remove($field);
+				$fieldgroup->save();
+			}
+			$fields->delete($field);
 		}
 		if(is_dir($this->path)) $this->wire()->files->rmdir($this->path, true);
 		if($database->tableExists(SchemaFilesState::table)) {
@@ -235,11 +241,20 @@ class WireTest_SchemaFiles extends WireTest {
 		$data['type'] = 'FieldtypePage';
 		$file->write($this->file('renamed'), $data);
 
-		$file->write($this->file('options'), [ 'name' => $this->prefix . 'options', 'type' => 'FieldtypeOptions', 'label' => 'Options' ]);
+		$file->write($this->file('rep'), [ 'name' => $this->prefix . 'rep', 'type' => 'FieldtypeRepeater', 'label' => 'Repeater' ]);
 		$results = $this->schema->apply();
-		$this->check('apply: unsupported type refused', true, strpos($this->action($results, 'options'), 'blocked: FieldtypeOptions') === 0);
-		$this->check('apply: unsupported type not created', null, $fields->get($this->prefix . 'options'));
-		$this->wire()->files->unlink($this->file('options'));
+		$this->check('apply: unsupported type refused', true, strpos($this->action($results, 'rep'), 'blocked: FieldtypeRepeater') === 0);
+		$this->check('apply: unsupported type not created', null, $fields->get($this->prefix . 'rep'));
+		$this->wire()->files->unlink($this->file('rep'));
+
+		$text = $this->wire()->fieldtypes->get('FieldtypeText');
+		$hookId = $text->addHookAfter('getSchemaData', function(HookEvent $event) { $event->return = false; });
+		$file->write($this->file('opted_out'), [ 'name' => $this->prefix . 'opted_out', 'type' => 'FieldtypeText', 'label' => 'Text' ]);
+		$results = $this->schema->apply();
+		$text->removeHook($hookId);
+		$this->check('apply: type that opts out refused', true, strpos($this->action($results, 'opted_out'), 'blocked: FieldtypeText does not support') === 0);
+		$this->check('apply: type that opts out not created', null, $fields->get($this->prefix . 'opted_out'));
+		$this->wire()->files->unlink($this->file('opted_out'));
 
 		file_put_contents($this->file('bad'), "<?php return [ 'name' => getenv('HOME'), 'type' => 'FieldtypeText' ];");
 		$results = $this->schema->apply();
@@ -370,14 +385,112 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('write-back: deleted field is not reported', '', $this->status('wb3'));
 
 		// unsupported types and system fields are left alone
-		$options = $fields->newField('FieldtypeOptions', $this->prefix . 'wbopt', 'Options');
-		$fields->save($options);
-		$this->check('write-back: unsupported type gets no file or uid', [ false, '' ], [ is_file($this->file('wbopt')), $api->uid($options) ]);
+		$repeater = $fields->newField('FieldtypeRepeater', $this->prefix . 'wbrep', 'Repeater');
+		$fields->save($repeater);
+		$this->check('write-back: unsupported type gets no file or uid', [ false, '' ], [ is_file($this->file('wbrep')), $api->uid($repeater) ]);
 
 		$this->schema->removeHooks();
 		$field = $fields->get($this->prefix . 'wb2');
 		$field->label = 'Hooks removed';
 		$fields->save($field);
 		$this->check('write-back: no hooks means drift', SchemaFiles::statusDrift, $this->status('wb2'));
+	}
+
+	/**
+	 * Options: configuration outside the field's row, through the Fieldtype schema interface
+	 *
+	 */
+	protected function testOptions() {
+		$fields = $this->wire()->fields;
+		$file = $this->schema->file();
+		$name = $this->prefix . 'opt';
+		$titles = function($field) {
+			$a = [];
+			foreach($field->type->manager->getOptions($field) as $option) $a[$option->id] = trim("$option->value|$option->title", '|');
+			return $a;
+		};
+
+		// create from a file
+		$data = [
+			'name' => $name, 'type' => 'FieldtypeOptions', 'label' => 'Options', 'inputfieldClass' => 'InputfieldRadios',
+			'options' => [ 2 => [ 'title' => 'Two', 'value' => 'b' ], 1 => [ 'title' => 'One' ], 5 => [ 'title' => 'Five' ] ],
+		];
+		$file->write($this->file('opt'), $data);
+		$results = $this->schema->apply();
+		$field = $fields->get($name);
+		$this->check('options: created', 'created', $this->action($results, 'opt'));
+		$this->check('options: IDs, values and order as in the file', [ 2 => 'b|Two', 1 => 'One', 5 => 'Five' ], $field ? $titles($field) : null);
+		$this->check('options: synced after create', SchemaFiles::statusSynced, $this->status('opt'));
+		$data = $file->read($this->file('opt'));
+
+		// a page value, to show what a deleted option takes with it
+		$page = $this->getTestPage();
+		$template = $page->template;
+		$template->fieldgroup->add($field);
+		$template->fieldgroup->save();
+		$page->of(false);
+		$page->set($name, 5);
+		$page->save($name);
+
+		// change a title, reorder, add
+		$data['options'] = [ 1 => [ 'title' => 'Uno' ], 2 => [ 'title' => 'Two', 'value' => 'b' ], 5 => [ 'title' => 'Five' ], 6 => [ 'title' => 'Six' ] ];
+		$file->write($this->file('opt'), $data);
+		$this->check('options: file edit is pending', SchemaFiles::statusPending, $this->status('opt'));
+		$results = $this->schema->apply();
+		$this->check('options: updated', 'updated', $this->action($results, 'opt'));
+		$this->check('options: retitled, reordered and added', [ 1 => 'Uno', 2 => 'b|Two', 5 => 'Five', 6 => 'Six' ], $titles($fields->get($name)));
+
+		// removing an option is refused unless destructive changes are allowed
+		unset($data['options'][5]);
+		$file->write($this->file('opt'), $data);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('options: dry run reports the delete as blocked', true, strpos($this->action($results, 'opt'), 'blocked: would delete option 5') === 0);
+		$results = $this->schema->apply();
+		$this->check('options: delete refused', true, strpos($this->action($results, 'opt'), 'blocked: would delete option 5') === 0);
+		$this->check('options: option and page value still there', [ true, 5 ], [ isset($titles($fields->get($name))[5]), (int) $this->wire()->pages->getFresh($page->id)->getUnformatted($name)->first()->id ]);
+		$results = $this->schema->apply([ 'allowDestructive' => true ]);
+		$this->check('options: delete applied when allowed', 'updated', $this->action($results, 'opt'));
+		$this->check('options: option and page value gone', [ false, 0 ], [ isset($titles($fields->get($name))[5]), count($this->wire()->pages->getFresh($page->id)->getUnformatted($name)) ]);
+
+		// language titles, on a site that has languages
+		$languages = $this->wire()->languages;
+		$language = null;
+		if($languages) foreach($languages as $l) if(!$l->isDefault()) $language = $l;
+		if($language) {
+			$data['options'][1]["title.$language->name"] = 'Uno translated';
+			$data['options'][8] = [ 'title' => 'Eight', "title.$language->name" => 'Eight translated' ];
+			$file->write($this->file('opt'), $data);
+			$results = $this->schema->apply();
+			$this->check('options: language titles applied to existing and new options', 'updated', $this->action($results, 'opt'));
+			$option = $fields->get($name)->type->manager->getOptions($fields->get($name))->get('id=8');
+			$this->check('options: language title stored', 'Eight translated', $option ? $option->get("title$language->id") : null);
+			$data['options'][1]['title.nolanguage'] = 'x';
+			$file->write($this->file('opt'), $data);
+			$results = $this->schema->apply();
+			$this->check('options: unknown language refused', true, strpos($this->action($results, 'opt'), 'blocked: option 1 has unknown') === 0);
+			unset($data['options'][1]['title.nolanguage']);
+			$file->write($this->file('opt'), $data);
+		}
+
+		// invalid option data
+		$bad = $data;
+		$bad['options'][7] = [ 'title' => '' ];
+		$file->write($this->file('opt'), $bad);
+		$results = $this->schema->apply();
+		$this->check('options: option without a title refused', true, strpos($this->action($results, 'opt'), 'blocked: option 7 needs a title') === 0);
+		$file->write($this->file('opt'), $data);
+
+		// a change made through the API shows as drift, and write-back follows a save
+		$field = $fields->get($name);
+		$field->type->manager->addOptions($field, [ [ 'id' => 9, 'title' => 'Nine', 'sort' => 9 ] ]);
+		$this->check('options: option added in the database is drift', SchemaFiles::statusDrift, $this->status('opt'));
+		$this->schema->addHooks();
+		$fields->save($field);
+		$this->schema->removeHooks();
+		$after = $file->read($this->file('opt'));
+		$this->check('options: write-back includes the new option', 'Nine', $after['options'][9]['title'] ?? '');
+
+		$template->fieldgroup->remove($field);
+		$template->fieldgroup->save();
 	}
 }

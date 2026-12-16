@@ -614,6 +614,121 @@ class FieldtypeOptions extends FieldtypeMulti implements Module {
 	}
 	
 	/**
+	 * Get this field's options for its schema file (work in progress feature, see SchemaFiles)
+	 *
+	 * Options are indexed by ID and in sorted order. IDs are part of the schema, since page
+	 * values store them. Language values use the language name: `title.de`.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @return array `[ 'options' => [ id => [ 'title' => string, 'value' => string, 'title.de' => string, … ] ] ]`
+	 * @since 3.0.279
+	 *
+	 */
+	public function ___getSchemaData(Field $field) {
+		$options = [];
+		$languages = $this->manager->useLanguages() ? $this->wire()->languages : null;
+		if($field->id) {
+			foreach($this->manager->getOptions($field) as $option) {
+				$a = [ 'title' => (string) $option->title ];
+				if(strlen((string) $option->value)) $a['value'] = (string) $option->value;
+				if($languages) {
+					foreach($languages as $language) {
+						if($language->isDefault()) continue;
+						foreach([ 'title', 'value' ] as $property) {
+							$value = (string) $option->get("$property$language->id");
+							if(strlen($value)) $a["$property.$language->name"] = $value;
+						}
+					}
+				}
+				$options[(int) $option->id] = $a;
+			}
+		}
+		return [ 'options' => $options ];
+	}
+
+	/**
+	 * Make this field's options match those from its schema file (work in progress feature, see SchemaFiles)
+	 *
+	 * Deleting an option also deletes the page values that use it, so that is refused
+	 * unless the `allowDestructive` option is true.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @param array $data As returned by getSchemaData()
+	 * @param array $options
+	 *  - `dryRun` (bool): Only check that $data can be applied; $field may be new and unsaved (default=false)
+	 *  - `allowDestructive` (bool): Allow options to be deleted (default=false)
+	 * @throws WireException if $data cannot be applied
+	 * @since 3.0.279
+	 *
+	 */
+	public function ___applySchemaData(Field $field, array $data, array $options = []) {
+
+		$dryRun = !empty($options['dryRun']);
+		$allowDestructive = !empty($options['allowDestructive']);
+		$languages = $this->manager->useLanguages() ? $this->wire()->languages : null;
+		$items = isset($data['options']) ? $data['options'] : [];
+		$list = [];
+
+		if(!is_array($items)) throw new WireException('"options" must be an array');
+
+		foreach($items as $id => $item) {
+			if(!is_int($id) || $id < 1) throw new WireException("option ID \"$id\" must be an integer above 0");
+			if(!is_array($item) || !isset($item['title']) || !strlen((string) $item['title'])) {
+				throw new WireException("option $id needs a title");
+			}
+			$a = [ 'id' => $id, 'title' => (string) $item['title'], 'value' => isset($item['value']) ? (string) $item['value'] : '' ];
+			unset($item['title'], $item['value']);
+			if($languages) {
+				foreach($languages as $language) {
+					if($language->isDefault()) continue;
+					foreach([ 'title', 'value' ] as $property) {
+						$key = "$property.$language->name";
+						// a language value that is not given stays unset (null), since blank titles would collide in the unique index
+						if(isset($item[$key]) && strlen((string) $item[$key])) $a["$property$language->id"] = (string) $item[$key];
+						unset($item[$key]);
+					}
+				}
+			}
+			if(count($item)) throw new WireException("option $id has unknown setting(s): " . implode(', ', array_keys($item)));
+			$list[] = $a;
+		}
+
+		$removed = [];
+		if($field->id) {
+			foreach($this->manager->getOptions($field) as $option) {
+				if(!isset($items[(int) $option->id])) $removed[] = (int) $option->id;
+			}
+		}
+
+		if(count($removed) && !$allowDestructive) {
+			throw new WireException(
+				'would delete option ' . implode(', ', $removed) . ' and the page values that use it ' .
+				'(allow destructive changes to proceed)'
+			);
+		}
+
+		if($dryRun) return;
+		if(!$field->id) throw new WireException('field must be saved before its options');
+
+		$this->manager->setOptions($field, $list, true);
+
+		if($languages) {
+			// options that were just added do not have their language values yet
+			$update = [];
+			foreach($list as $sort => $a) {
+				$option = $this->manager->arrayToOption($a);
+				$option->set('sort', $sort);
+				$update[] = $option;
+			}
+			$this->manager->updateOptions($field, $update);
+		}
+	}
+
+	/**
 	 * Get Inputfields needed to configure this Fieldtype
 	 * 
 	 * @param Field $field

@@ -44,7 +44,7 @@ class SchemaFilesFields extends Wire {
 	 * @var array
 	 *
 	 */
-	protected $laterTypes = [ 'FieldtypeOptions', 'FieldtypeRepeater', 'FieldtypeFieldsetPage' ];
+	protected $laterTypes = [ 'FieldtypeRepeater', 'FieldtypeFieldsetPage' ];
 
 	/**
 	 * Flags that are runtime state and never part of a schema file
@@ -167,6 +167,25 @@ class SchemaFilesFields extends Wire {
 	}
 
 	/**
+	 * Get the schema data a field's Fieldtype provides beyond the field's own row
+	 *
+	 * This is the return value of `Fieldtype::getSchemaData()`, which see:
+	 *
+	 * - `array`: the Fieldtype supports schema files, and this is its data (may be empty).
+	 * - `null`: the Fieldtype makes no statement.
+	 * - `false`: the Fieldtype states that it cannot be managed by schema files.
+	 *
+	 * @param Field $field
+	 * @return array|null|false
+	 *
+	 */
+	public function getTypeSchemaData(Field $field) {
+		if(!$field->type) return null;
+		$data = $field->type->getSchemaData($field);
+		return is_array($data) || $data === false ? $data : null;
+	}
+
+	/**
 	 * Why can't the given field be managed by schema files?
 	 *
 	 * @param Field $field
@@ -176,8 +195,10 @@ class SchemaFilesFields extends Wire {
 	public function ___getUnsupportedReason(Field $field) {
 		$class = $field->type ? $field->type->className() : '';
 		if($class === '') return 'no Fieldtype';
-		if(in_array($class, $this->rowTypes, true)) return '';
 		if(in_array($class, $this->laterTypes, true)) return "$class is not supported yet";
+		$schemaData = $this->getTypeSchemaData($field);
+		if($schemaData === false) return "$class does not support schema files";
+		if(is_array($schemaData) || in_array($class, $this->rowTypes, true)) return '';
 		$optIn = $this->schemaFiles->getSetting('fieldtypes');
 		if(is_array($optIn) && in_array($class, $optIn, true)) return '';
 		return "$class has not declared schema files support";
@@ -262,6 +283,8 @@ class SchemaFilesFields extends Wire {
 			'flags' => (int) $field->flags & ~$this->runtimeFlags,
 		];
 		foreach($head as $key => $value) unset($data[$key]);
+		$schemaData = $this->getTypeSchemaData($field);
+		if(is_array($schemaData)) $data = array_merge($data, $schemaData);
 		return $this->schemaFiles->file()->orderKeys($head + $data);
 	}
 
@@ -270,11 +293,14 @@ class SchemaFilesFields extends Wire {
 	 *
 	 * @param array $data Data from a schema file
 	 * @param Field|null $field Existing field, or null if apply would create one
-	 * @return array The field (unsaved if new) and its settings converted for storage: `[ Field, array ]`
+	 * @param array $options
+	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option (default=false)
+	 * @return array The field (unsaved if new), its settings converted for storage, and the data for
+	 *   the Fieldtype's applySchemaData() or null if it has none: `[ Field, array, array|null ]`
 	 * @throws WireException if the data cannot be applied, with the reason as the message
 	 *
 	 */
-	public function check(array $data, $field = null) {
+	public function check(array $data, $field = null, array $options = []) {
 
 		$fields = $this->wire()->fields;
 		$name = isset($data['name']) ? (string) $data['name'] : '';
@@ -302,11 +328,23 @@ class SchemaFilesFields extends Wire {
 
 		$new = $data;
 		unset($new['uid'], $new['name'], $new['type'], $new['label'], $new['flags']);
+
+		$schemaData = null;
+		$typeData = $this->getTypeSchemaData($field);
+		if(is_array($typeData) && count($typeData)) {
+			$schemaData = [];
+			foreach(array_keys($typeData) as $key) {
+				if(array_key_exists($key, $new)) $schemaData[$key] = $new[$key];
+				unset($new[$key]);
+			}
+			$field->type->applySchemaData($field, $schemaData, array_merge($options, [ 'dryRun' => true ]));
+		}
+
 		$unresolved = [];
 		$new = $this->schemaFiles->references()->toStored($new, $this->getReferences($field), $unresolved);
 		if(count($unresolved)) throw new WireException('unresolved: ' . implode('; ', $unresolved));
 
-		return [ $field, $new ];
+		return [ $field, $new, $schemaData ];
 	}
 
 	/**
@@ -314,13 +352,14 @@ class SchemaFilesFields extends Wire {
 	 *
 	 * @param array $data Data from a schema file
 	 * @param Field|null $field Existing field, or null to create one
+	 * @param array $options See check()
 	 * @return Field
 	 * @throws WireException if the data cannot be applied, with the reason as the message
 	 *
 	 */
-	public function apply(array $data, $field = null) {
+	public function apply(array $data, $field = null, array $options = []) {
 
-		list($field, $new) = $this->check($data, $field);
+		list($field, $new, $schemaData) = $this->check($data, $field, $options);
 		$fields = $this->wire()->fields;
 		$name = (string) $data['name'];
 		$uid = isset($data['uid']) ? (string) $data['uid'] : '';
@@ -348,6 +387,10 @@ class SchemaFilesFields extends Wire {
 
 		$fields->save($field);
 		$this->reset();
+
+		if($schemaData !== null) {
+			$field->type->applySchemaData($field, $schemaData, array_merge($options, [ 'dryRun' => false ]));
+		}
 
 		return $field;
 	}

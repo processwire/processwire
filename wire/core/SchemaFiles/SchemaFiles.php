@@ -337,14 +337,46 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function getDiff(array $item) {
-		$diff = [];
 		$fileData = $this->comparable(is_array($item['fileData']) ? $item['fileData'] : []);
 		$dbData = $this->comparable(is_array($item['dbData']) ? $item['dbData'] : []);
+		return $this->getDiffValues($dbData, $fileData);
+	}
+
+	/**
+	 * Is the given array a list (keys 0 to n-1)?
+	 *
+	 * @param array $a
+	 * @return bool
+	 *
+	 */
+	protected function isList(array $a) {
+		return !count($a) || array_keys($a) === range(0, count($a) - 1);
+	}
+
+	/**
+	 * Get the keys whose values differ between two arrays
+	 *
+	 * @param array $dbData
+	 * @param array $fileData
+	 * @param string $prefix Prefix for the reported keys, when comparing arrays within a setting
+	 * @return array See getDiff()
+	 *
+	 */
+	protected function getDiffValues(array $dbData, array $fileData, $prefix = '') {
+		$diff = [];
 		foreach(array_unique(array_merge(array_keys($dbData), array_keys($fileData))) as $key) {
 			$a = array_key_exists($key, $dbData) ? $dbData[$key] : null;
 			$b = array_key_exists($key, $fileData) ? $fileData[$key] : null;
 			if($a === $b) continue;
-			$diff[] = [ 'key' => $key, 'db' => $a, 'file' => $b ];
+			if(is_array($a) && is_array($b) && $prefix === '' && (!$this->isList($a) || !$this->isList($b))) {
+				// one level into keyed arrays, so that one changed option is not shown as the whole list
+				foreach($this->getDiffValues($a, $b, "$key.") as $d) $diff[] = $d;
+				if(array_keys($a) !== array_keys($b) && array_values(array_intersect(array_keys($a), array_keys($b))) !== array_values(array_intersect(array_keys($b), array_keys($a)))) {
+					$diff[] = [ 'key' => "$key (order)", 'db' => array_keys($a), 'file' => array_keys($b) ];
+				}
+				continue;
+			}
+			$diff[] = [ 'key' => $prefix . $key, 'db' => $a, 'file' => $b ];
 		}
 		return $diff;
 	}
@@ -396,12 +428,13 @@ class SchemaFiles extends Wire implements CliModule {
 	 *  - `names` (array): Only apply the files for these field names (default=[] for all)
 	 *  - `dryRun` (bool): Report what would be done without doing it (default=false)
 	 *  - `force` (bool): Also apply files where the database has changed since the last sync (default=false)
+	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option (default=false)
 	 * @return array Results, each `[ 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
 	public function apply(array $options = []) {
 
-		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false ], $options);
+		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false ], $options);
 		$api = $this->fields();
 		$results = [];
 
@@ -439,11 +472,11 @@ class SchemaFiles extends Wire implements CliModule {
 
 			try {
 				if($options['dryRun']) {
-					$api->check($data, $field);
+					$api->check($data, $field, [ 'allowDestructive' => $options['allowDestructive'] ]);
 					$result['action'] = "would " . $this->applyVerb($status, $item);
 				} else {
 					$verb = $this->applyVerb($status, $item, true);
-					$field = $api->apply($data, $field);
+					$field = $api->apply($data, $field, [ 'allowDestructive' => $options['allowDestructive'] ]);
 					$dbData = $api->export($field);
 					$this->state()->set('field', $dbData);
 					$result['action'] = $verb;
@@ -747,7 +780,10 @@ class SchemaFiles extends Wire implements CliModule {
 			if(!$n) echo 'No differences';
 
 		} else if($command === 'apply') {
-			$results = $this->apply([ 'names' => $names, 'dryRun' => isset($flags['dry-run']), 'force' => isset($flags['force']) ]);
+			$results = $this->apply([
+				'names' => $names, 'dryRun' => isset($flags['dry-run']), 'force' => isset($flags['force']),
+				'allowDestructive' => isset($flags['allow-destructive']),
+			]);
 			$this->cliResults($results, 'Nothing to apply');
 
 		} else if($command === 'export') {
@@ -808,7 +844,7 @@ class SchemaFiles extends Wire implements CliModule {
 		return [
 			'status [--all] [--json]' => 'Show where each schema file stands against the database',
 			'diff [name…]' => 'Show the settings that differ between files and database',
-			'apply [--dry-run] [--force] [name…]' => 'Make the database match the files',
+			'apply [--dry-run] [--force] [--allow-destructive] [name…]' => 'Make the database match the files',
 			'export --all | name…' => 'Write fields from the database to files',
 			'lint' => 'Check the files for problems',
 		];
