@@ -154,6 +154,7 @@ class WireTest_FieldtypeFile extends WireTest {
 
 		$this->testFormatValueKeepsModified($pdf1);
 		$this->testCustomFieldsTemplateUpgrade();
+		$this->testCustomFieldsTemplateDelete();
 		$this->testCrossFieldCopy($pdf1);
 	}
 
@@ -317,6 +318,50 @@ class WireTest_FieldtypeFile extends WireTest {
 			}
 			foreach($customFields as $field) {
 				if($field->id) $fields->delete($field);
+			}
+		}
+	}
+
+	protected function testCustomFieldsTemplateDelete() {
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$fieldgroups = $this->wire()->fieldgroups;
+		$suffix = substr(md5(microtime(true)), 0, 8);
+		$names = array(
+			'FieldtypeFile' => WireTests::fieldPrefix . "file_del_$suffix",
+			'FieldtypeImage' => WireTests::fieldPrefix . "image_del_$suffix",
+		);
+		// enabled custom fields for the file field, disabled for the image field
+		$templateNames = array(
+			'FieldtypeFile' => "field-{$names['FieldtypeFile']}",
+			'FieldtypeImage' => "field-x-{$names['FieldtypeImage']}",
+		);
+		$other = null;
+		try {
+			// a template that only shares the naming, for a field of another type, is left alone
+			$other = $templates->add("field-title", array('noGlobal' => true, 'noParents' => true));
+			foreach($names as $type => $name) {
+				$field = $fields->newField($type, $name, 'Test Custom Fields Delete');
+				$field->save();
+				$templates->add($templateNames[$type], array('noGlobal' => true, 'noParents' => true));
+				$fields->delete($field);
+				$this->check("$type: deleting the field deletes its custom fields template", array(null, null), array(
+					$templates->get($templateNames[$type]), $fieldgroups->get($templateNames[$type])
+				));
+			}
+			$this->check('custom fields template of another field is kept', true, $templates->get('field-title') instanceof Template);
+		} finally {
+			foreach($names as $name) {
+				$field = $fields->get($name);
+				if($field) $fields->delete($field);
+			}
+			$templateNames[] = 'field-title';
+			foreach($templateNames as $templateName) {
+				$template = $templateName === 'field-title' && !$other ? null : $templates->get($templateName);
+				if(!$template) continue;
+				$fieldgroup = $template->fieldgroup;
+				$templates->delete($template);
+				if($fieldgroup && $fieldgroup->id && $fieldgroups->get($fieldgroup->name)) $fieldgroups->delete($fieldgroup);
 			}
 		}
 	}

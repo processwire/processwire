@@ -1433,13 +1433,25 @@ class FieldtypeFile extends FieldtypeMulti implements ConfigurableModule, Fieldt
 	/**
 	 * Delete field
 	 * 
+	 * Also deletes the template that holds the custom fields of the field, if it has one (3.0.279+).
+	 * 
 	 * @param Field $field
 	 * @return bool
 	 * 
 	 */
 	public function ___deleteField(Field $field) {
 		// delete files not necessary since deletePageField would have been called for all instances before this could be called
-		return parent::___deleteField($field); 
+		$result = parent::___deleteField($field); 
+		if($result && strlen((string) $field->name)) {
+			// the custom fields template, whether custom fields are enabled (field-name) or not (field-x-name)
+			$templates = $this->wire()->templates;
+			foreach(array("field-$field->name", "field-x-$field->name") as $templateName) {
+				$template = $templates->get($templateName);
+				if(!$template || ($template->flags & Template::flagSystem) || $template->getNumPages()) continue;
+				$templates->delete($template);
+			}
+		}
+		return $result;
 	}
 
 	/**
