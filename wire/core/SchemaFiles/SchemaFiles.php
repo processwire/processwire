@@ -734,7 +734,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 * A template is deleted only when no pages use it. A field is removed first from the
 	 * templates that have no schema file, and its values are deleted with it. A field that the
-	 * schema file of a template or of a Repeater still lists is not deleted.
+	 * schema file of a template, a Repeater or a File field still lists is not deleted.
 	 *
 	 * @param array $options As given to apply()
 	 * @return array Results
@@ -748,11 +748,12 @@ class SchemaFiles extends Wire implements CliModule {
 		foreach($this->getItems() as $item) {
 			if($item['status'] !== self::statusMissing) continue;
 			if(!$this->named($options['names'], $item['kind'], $item['name'])) continue;
-			// templates first and then repeaters, since each can contain the fields that follow
+			// templates first and then the fields that have fields of their own, since each can contain the fields that follow
 			if($item['kind'] === 'template') {
 				$groups[0][] = $item;
 			} else {
-				$groups[wireInstanceOf($item['item']->type, 'FieldtypeRepeater') ? 1 : 2][] = $item;
+				$contains = wireInstanceOf($item['item']->type, [ 'FieldtypeRepeater', 'FieldtypeFile' ]);
+				$groups[$contains ? 1 : 2][] = $item;
 			}
 		}
 
@@ -847,7 +848,7 @@ class SchemaFiles extends Wire implements CliModule {
 			if($repeater && $repeater->id === $field->id) continue;
 			$owners = [];
 			if($repeater) {
-				$owners[] = [ 'field', $repeater, 'repeaterFields' ];
+				$owners[] = [ 'field', $repeater, wireInstanceOf($repeater->type, 'FieldtypeRepeater') ? 'repeaterFields' : 'customFields' ];
 			} else {
 				foreach($fieldgroup->getTemplates() as $template) {
 					if($this->templates()->ownsFieldgroup($template)) $owners[] = [ 'template', $template, 'fields' ];
@@ -857,7 +858,7 @@ class SchemaFiles extends Wire implements CliModule {
 			foreach($owners as $owner) {
 				list($kind, $object, $key) = $owner;
 				$files = $this->getFilesByUid($kind, $this->api($kind)->uid($object));
-				// a repeater with no file still contains the field, where a template with no file gives it up
+				// a repeater or file field with no file still contains the field, where a template with no file gives it up
 				$listed = $kind === 'field' || count($files) > 0;
 				if(count($files)) $tracked = true;
 				foreach($dryRun ? $files : [] as $file) {
@@ -866,7 +867,7 @@ class SchemaFiles extends Wire implements CliModule {
 				}
 				if($listed) $listedBy = "$kind \"$object->name\"";
 			}
-			// the template a repeater generated is not one to name
+			// the template that belongs to a field is not one to name
 			if($repeater || $tracked) continue;
 			foreach($fieldgroup->getTemplates() as $template) $removeFrom[] = $template->name;
 		}
@@ -874,19 +875,56 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Get the Repeater or FieldsetPage field that generated the given fieldgroup
+	 * Get the field whose schema file holds the fields of the given fieldgroup
+	 *
+	 * That is the Repeater or FieldsetPage field that generated it, or the File or Image field
+	 * that it holds the custom fields of.
 	 *
 	 * @param Fieldgroup $fieldgroup
 	 * @return Field|null
 	 *
 	 */
 	public function getFieldgroupOwner(Fieldgroup $fieldgroup) {
+		foreach($fieldgroup->getTemplates() as $template) {
+			$field = $this->getCustomFieldsOwner($template);
+			if($field) return $field;
+		}
 		foreach($this->wire()->fields->getAll() as $field) {
 			if(!wireInstanceOf($field->type, 'FieldtypeRepeater')) continue;
 			$template = $this->wire()->templates->get((int) $field->get('template_id'));
 			if($template && (int) $template->fieldgroup->id === (int) $fieldgroup->id) return $field;
 		}
 		return null;
+	}
+
+	/**
+	 * Get the File or Image field that the given template holds the custom fields of
+	 *
+	 * Such a template is named "field-{name}", or "field-x-{name}" while custom fields are disabled.
+	 *
+	 * @param Template $template
+	 * @return Field|null
+	 *
+	 */
+	public function getCustomFieldsOwner(Template $template) {
+		$name = (string) $template->name;
+		if(strpos($name, 'field-') !== 0) return null;
+		$field = $this->wire()->fields->get(substr($name, strpos($name, 'field-x-') === 0 ? 8 : 6));
+		if(!$field || !$field->type) return null;
+		return in_array($field->type->className(), [ 'FieldtypeFile', 'FieldtypeImage' ], true) ? $field : null;
+	}
+
+	/**
+	 * Get the field whose schema file the given template belongs to, if it is not one with a file of its own
+	 *
+	 * @param Template $template
+	 * @return Field|null
+	 *
+	 */
+	public function getTemplateOwner(Template $template) {
+		$field = $this->getCustomFieldsOwner($template);
+		if($field) return $field;
+		return $template->fieldgroup && $template->fieldgroup->id ? $this->getFieldgroupOwner($template->fieldgroup) : null;
 	}
 
 	/**
@@ -1019,6 +1057,11 @@ class SchemaFiles extends Wire implements CliModule {
 	public function hookSaved(HookEvent $event) {
 		if(self::$suspended) return;
 		$object = $event->arguments(0);
+		if($object instanceof Template) {
+			// the template a field generated, or the one for its custom fields, is in that field's file
+			$owner = $this->getTemplateOwner($object);
+			if($owner) $object = $owner;
+		}
 		if($object instanceof Field || $object instanceof Template) $this->writeBack($object);
 	}
 
@@ -1034,6 +1077,14 @@ class SchemaFiles extends Wire implements CliModule {
 		if(self::$suspended) return;
 		$object = $event->arguments(0);
 		if(!$object instanceof Field && !$object instanceof Template) return;
+		if($object instanceof Template) {
+			// the template for the custom fields of a File field: that field's file no longer has them
+			$owner = $this->getCustomFieldsOwner($object);
+			if($owner) {
+				$this->writeBack($owner);
+				return;
+			}
+		}
 		$api = $this->api($object);
 		$uid = $api->uid($object);
 		$api->reset();
@@ -1071,7 +1122,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 * Hook after Fieldgroups::saved and Fields::saveFieldgroupContext: write the file that holds the fieldgroup's fields
 	 *
 	 * That is the file of the template the fieldgroup belongs to, or of the Repeater or
-	 * FieldsetPage field that generated it.
+	 * FieldsetPage field that generated it, or of the File or Image field it holds the custom fields of.
 	 *
 	 * @param HookEvent $event
 	 *

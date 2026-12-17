@@ -1899,6 +1899,124 @@ class FieldtypeFile extends FieldtypeMulti implements ConfigurableModule, Fieldt
 	}
 
 	/**
+	 * Get the template that holds the custom fields of the given field, enabled or not
+	 *
+	 * Unlike getFieldsTemplate() this also finds the template while custom fields are disabled,
+	 * and it leaves the template's fieldgroup as it is.
+	 *
+	 * @param Field $field
+	 * @return Template|null
+	 *
+	 */
+	protected function getSchemaFieldsTemplate(Field $field) {
+		if(!strlen((string) $field->name)) return null;
+		$templates = $this->wire()->templates;
+		$template = $templates->get("field-$field->name");
+		if(!$template) $template = $templates->get("field-x-$field->name");
+		return $template ? $template : null;
+	}
+
+	/**
+	 * Get the custom fields of this field and their contexts (work in progress feature, see SchemaFiles)
+	 *
+	 * The custom fields are those of the template named "field-{name}", which has no schema file of
+	 * its own. Of that template only its fields and their contexts are kept, since nothing else
+	 * about it is used.
+	 *
+	 * - `customFields` (array): Names of the custom fields in order. Not present when the field has no custom fields template.
+	 * - `fieldContexts` (array): Settings that differ from the field's own, indexed by field name. Not present when there are none.
+	 * - `customFieldsDisabled` (bool): Present and true when custom fields are defined but turned off.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @return array|null
+	 * @since 3.0.279
+	 *
+	 */
+	public function ___getSchemaData(Field $field) {
+
+		// a Fieldtype that extends this one may have configuration of its own, so it makes its own statement
+		if(!in_array($this->className(), [ 'FieldtypeFile', 'FieldtypeImage' ], true)) return null;
+
+		$data = [ 'customFields' => null, 'fieldContexts' => null, 'customFieldsDisabled' => null ];
+		$template = $field->id ? $this->getSchemaFieldsTemplate($field) : null;
+		if(!$template || !$template->fieldgroup) return $data;
+
+		list($names, $contexts) = $this->schemaFilesFields()->exportFieldgroup($template->fieldgroup);
+		$data['customFields'] = $names;
+		if(count($contexts)) $data['fieldContexts'] = $contexts;
+		if(strpos($template->name, 'field-x-') === 0) $data['customFieldsDisabled'] = true;
+
+		return $data;
+	}
+
+	/**
+	 * Make the custom fields of this field match its schema file (work in progress feature, see SchemaFiles)
+	 *
+	 * Creates the custom fields template when the field has none, and deletes it when the data
+	 * has no `customFields`. Values that files have for a removed custom field stay with the files.
+	 *
+	 * #pw-internal
+	 *
+	 * @param Field $field
+	 * @param array $data As returned by getSchemaData()
+	 * @param array $options
+	 *  - `dryRun` (bool): Only check that the data can be applied (default=false)
+	 *  - `pendingFields` (array): Names of fields that may not exist yet in a dry run
+	 * @throws WireException if the data cannot be applied
+	 * @since 3.0.279
+	 *
+	 */
+	public function ___applySchemaData(Field $field, array $data, array $options = []) {
+
+		$templates = $this->wire()->templates;
+		$schemaFields = $this->schemaFilesFields();
+		$template = $field->id ? $this->getSchemaFieldsTemplate($field) : null;
+		$names = isset($data['customFields']) ? $data['customFields'] : null;
+		$contexts = isset($data['fieldContexts']) ? $data['fieldContexts'] : [];
+		$disabled = !empty($data['customFieldsDisabled']);
+		$dryRun = !empty($options['dryRun']);
+
+		if($names === null) {
+			if($disabled) throw new WireException('customFieldsDisabled requires customFields');
+			if(is_array($contexts) && count($contexts)) throw new WireException('fieldContexts requires customFields');
+			if($template && !$dryRun) $templates->delete($template);
+			return;
+		}
+
+		$plan = $schemaFields->planFieldgroup(
+			$template ? $template->fieldgroup : null,
+			$names,
+			$contexts,
+			array_merge($options, [ 'key' => 'customFields', 'exclude' => $field->name, 'allowDestructive' => true ])
+		);
+
+		if($dryRun) return;
+		if(!$field->id) throw new WireException('The field must be saved before its schema data is applied');
+
+		$name = ($disabled ? 'field-x-' : 'field-') . $field->name;
+
+		if(!$template) {
+			$template = $templates->add($name, [ 'noGlobal' => true, 'noParents' => true ]);
+		} else if($template->name !== $name) {
+			$templates->rename($template, $name);
+		}
+
+		$schemaFields->applyFieldgroup($template->fieldgroup, $plan);
+	}
+
+	/**
+	 * @return SchemaFilesFields
+	 *
+	 */
+	protected function schemaFilesFields() {
+		/** @var SchemaFiles $schemaFiles */
+		$schemaFiles = $this->wire(new SchemaFiles());
+		return $schemaFiles->fields();
+	}
+
+	/**
 	 * Upgrade FieldtypeFile module
 	 *
 	 * @param int $fromVersion

@@ -380,6 +380,7 @@ abstract class Fieldtype extends WireData implements Module {
 	 *   options of an Options field), in a form that is the same on every installation. The same
 	 *   keys must be returned for a new field as for an existing one, and they must not collide
 	 *   with the field's own settings.
+	 *   A key with a null value is left out of the file, for when there is nothing to say for it.
 	 * - `false`: Fields of this type cannot be managed by schema files.
 	 *
 	 * #pw-internal

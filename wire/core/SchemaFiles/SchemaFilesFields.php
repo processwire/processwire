@@ -284,7 +284,7 @@ class SchemaFilesFields extends SchemaFilesItems {
 		foreach($names as $name) {
 			if(!is_string($name) || $name === '') throw new WireException("$key must be an array of field names");
 			if(array_key_exists($name, $items)) throw new WireException("$key: \"$name\" is listed twice");
-			if($exclude !== '' && $name === $exclude) throw new WireException("$key: a repeater cannot contain itself");
+			if($exclude !== '' && $name === $exclude) throw new WireException("$key: a field cannot contain itself");
 			// by way of the references, so that a field about to be renamed is found by its new name
 			$id = $this->schemaFiles->references()->getId('field', $name);
 			$field = $id ? $fields->get($id) : null;
@@ -306,9 +306,14 @@ class SchemaFilesFields extends SchemaFilesItems {
 
 		$removed = [];
 		if($fieldgroup) {
+			// by ID, since a field about to be renamed is listed by its new name
+			$ids = [];
+			foreach($items as $item) {
+				if($item) $ids[(int) $item->id] = true;
+			}
 			foreach($fieldgroup as $field) {
 				/** @var Field $field */
-				if(array_key_exists($field->name, $items)) continue;
+				if(isset($ids[(int) $field->id])) continue;
 				$removed[] = $field;
 				if(!empty($options['allowDestructive'])) continue;
 				foreach($fieldgroup->getTemplates() as $template) {
@@ -461,7 +466,13 @@ class SchemaFilesFields extends SchemaFilesItems {
 		];
 		foreach($head as $key => $value) unset($data[$key]);
 		$schemaData = $this->getTypeSchemaData($field);
-		if(is_array($schemaData)) $data = array_merge($data, $schemaData);
+		if(is_array($schemaData)) {
+			// a null value is for a key the Fieldtype applies itself but has nothing to put in the file for
+			foreach($schemaData as $key => $value) {
+				unset($data[$key]);
+				if($value !== null) $data[$key] = $value;
+			}
+		}
 		return $this->schemaFiles->file()->orderKeys($head + $data);
 	}
 
@@ -512,7 +523,7 @@ class SchemaFilesFields extends SchemaFilesItems {
 		if(is_array($typeData) && count($typeData)) {
 			$schemaData = [];
 			foreach(array_keys($typeData) as $key) {
-				if(array_key_exists($key, $new)) $schemaData[$key] = $new[$key];
+				if(isset($new[$key])) $schemaData[$key] = $new[$key];
 				unset($new[$key]);
 			}
 			$field->type->applySchemaData($field, $schemaData, array_merge($options, [ 'dryRun' => true ]));

@@ -113,7 +113,8 @@ class SchemaFilesTemplates extends SchemaFilesItems {
 	}
 
 	/**
-	 * The template a Repeater or FieldsetPage field generates belongs to that field's file
+	 * The template a Repeater or FieldsetPage field generates belongs to that field's file,
+	 * and so does the template for the custom fields of a File or Image field
 	 *
 	 * @param Template $item
 	 * @return bool
@@ -121,7 +122,7 @@ class SchemaFilesTemplates extends SchemaFilesItems {
 	 */
 	public function isListed($item) {
 		if($this->isSystem($item) && strpos($item->name, 'repeater_') === 0) return false;
-		return $item->fieldgroup && $item->fieldgroup->id ? $this->schemaFiles->getFieldgroupOwner($item->fieldgroup) === null : true;
+		return $this->schemaFiles->getTemplateOwner($item) === null;
 	}
 
 	/**

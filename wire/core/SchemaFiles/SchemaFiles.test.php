@@ -36,6 +36,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testWriteBack();
 		$this->testOptions();
 		$this->testRepeater();
+		$this->testCustomFields();
 		$this->testDelete();
 		$this->testTemplates();
 		$this->testTemplateWriteBack();
@@ -54,7 +55,8 @@ class WireTest_SchemaFiles extends WireTest {
 		$templates = $this->wire()->templates;
 		$names = [];
 		foreach($templates as $template) {
-			if(strpos($template->name, $this->prefix) === 0) $names[] = $template->name;
+			$name = preg_replace('/^field-(x-)?/', '', $template->name);
+			if(strpos($name, $this->prefix) === 0) $names[] = $template->name;
 		}
 		foreach($names as $name) {
 			$template = $templates->get($name);
@@ -650,7 +652,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$bad['repeaterFields'][] = "{$p}rp";
 		$file->write($this->file('rp'), $bad);
 		$results = $this->schema->apply();
-		$this->check('repeater: containing itself refused', true, strpos($this->action($results, 'rp'), 'blocked: repeaterFields: a repeater cannot contain itself') === 0);
+		$this->check('repeater: containing itself refused', true, strpos($this->action($results, 'rp'), 'blocked: repeaterFields: a field cannot contain itself') === 0);
 		$bad = $data;
 		$bad['fieldContexts']["{$p}rp_a"] = [ 'label' => 'x' ];
 		$file->write($this->file('rp'), $bad);
@@ -776,6 +778,151 @@ class WireTest_SchemaFiles extends WireTest {
 		$files->unlink($this->file('del_rp'));
 		$results = $this->schema->apply([ 'allowDelete' => true ]);
 		$this->check('delete: repeater deleted with its template', [ 'deleted', null, null ], [ $this->action($results, 'del_rp'), $fields->get("{$p}del_rp"), $this->wire()->templates->get($templateName) ]);
+	}
+
+	/**
+	 * File and Image: the custom fields, which are those of the template named after the field
+	 *
+	 */
+	protected function testCustomFields() {
+
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$files = $this->wire()->files;
+		$file = $this->schema->file();
+		$p = $this->prefix;
+		$names = function($templateName) use($templates) {
+			$template = $templates->get($templateName);
+			if(!$template) return null;
+			$names = [];
+			foreach($template->fieldgroup as $f) $names[] = $f->name;
+			return $names;
+		};
+		$listed = function() use($p) {
+			$found = [];
+			foreach($this->schema->getItems('template') as $item) {
+				if(strpos($item['name'], "field-$p") === 0 || strpos($item['name'], "field-x-$p") === 0) $found[] = $item['name'];
+			}
+			return $found;
+		};
+
+		// a file field without custom fields says nothing about them
+		$file->write($this->file('cf_plain'), [ 'name' => "{$p}cf_plain", 'type' => 'FieldtypeFile', 'label' => 'Plain', 'extensions' => 'pdf' ]);
+		$file->write($this->file('cf_a'), [ 'name' => "{$p}cf_a", 'type' => 'FieldtypeText', 'label' => 'A' ]);
+		$file->write($this->file('cf_b'), [ 'name' => "{$p}cf_b", 'type' => 'FieldtypeText', 'label' => 'B' ]);
+		$data = [
+			'name' => "{$p}cf_img", 'type' => 'FieldtypeImage', 'label' => 'Images', 'extensions' => 'gif jpg jpeg png',
+			'customFields' => [ "{$p}cf_b", "{$p}cf_a" ],
+			'fieldContexts' => [ "{$p}cf_a" => [ 'columnWidth' => 50, 'label' => 'A for an image' ] ],
+		];
+		$file->write($this->file('cf_img'), $data);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('custom fields: dry run accepts fields that are created in the same run', 'would create', $this->action($results, 'cf_img'));
+		$results = $this->schema->apply();
+		$this->check('custom fields: created', [ 'created', 'created' ], [ $this->action($results, 'cf_img'), $this->action($results, 'cf_plain') ]);
+		$after = $file->read($this->file('cf_plain'));
+		$this->check('custom fields: none for a field without them', [ false, null, SchemaFiles::statusSynced ], [ array_key_exists('customFields', $after), $templates->get("field-{$p}cf_plain"), $this->status('cf_plain') ]);
+		$template = $templates->get("field-{$p}cf_img");
+		$this->check('custom fields: template created as the field editor does', [ 1, 1 ], $template ? [ (int) $template->noGlobal, (int) $template->noParents ] : null);
+		$this->check('custom fields: fields in file order', [ "{$p}cf_b", "{$p}cf_a" ], $names("field-{$p}cf_img"));
+		$context = $template ? $template->fieldgroup->getFieldContextArray($fields->get("{$p}cf_a")->id) : null;
+		$this->check('custom fields: context applied', [ 'columnWidth' => 50, 'label' => 'A for an image' ], $context);
+		$this->check('custom fields: synced, and the template has no file of its own', [ SchemaFiles::statusSynced, [] ], [ $this->status('cf_img'), $listed() ]);
+		$fieldtype = $fields->get("{$p}cf_img")->type;
+		$this->check('custom fields: in use by the field', "field-{$p}cf_img", (string) $fieldtype->getFieldsTemplate($fields->get("{$p}cf_img")));
+		$data = $file->read($this->file('cf_img'));
+		$this->check('custom fields: file unchanged by apply', [ [ "{$p}cf_b", "{$p}cf_a" ], false ], [ $data['customFields'], isset($data['customFieldsDisabled']) ]);
+
+		// order, removal and a field that is not a new one
+		$data['customFields'] = [ 'title', "{$p}cf_a" ];
+		$file->write($this->file('cf_img'), $data);
+		$results = $this->schema->apply();
+		$this->check('custom fields: changed', [ 'updated', [ 'title', "{$p}cf_a" ] ], [ $this->action($results, 'cf_img'), $names("field-{$p}cf_img") ]);
+
+		// invalid data
+		$bad = $data;
+		$bad['customFields'][] = "{$p}nofield";
+		$file->write($this->file('cf_img'), $bad);
+		$results = $this->schema->apply();
+		$this->check('custom fields: unknown field refused', true, strpos($this->action($results, 'cf_img'), 'blocked: customFields: field') === 0);
+		$bad = $data;
+		unset($bad['customFields']);
+		$file->write($this->file('cf_img'), $bad);
+		$results = $this->schema->apply();
+		$this->check('custom fields: contexts without fields refused', true, strpos($this->action($results, 'cf_img'), 'blocked: fieldContexts requires') === 0);
+
+		// disabled keeps the template under its other name
+		$data['customFieldsDisabled'] = true;
+		$file->write($this->file('cf_img'), $data);
+		$results = $this->schema->apply();
+		$field = $fields->get("{$p}cf_img");
+		$this->check('custom fields: disabled', [ 'updated', null, [ 'title', "{$p}cf_a" ], null ], [
+			$this->action($results, 'cf_img'), $templates->get("field-{$p}cf_img"), $names("field-x-{$p}cf_img"), $fieldtype->getFieldsTemplate($field),
+		]);
+		$this->check('custom fields: synced while disabled', [ SchemaFiles::statusSynced, [] ], [ $this->status('cf_img'), $listed() ]);
+
+		// taken out of the file
+		unset($data['customFields'], $data['fieldContexts'], $data['customFieldsDisabled']);
+		$file->write($this->file('cf_img'), $data);
+		$results = $this->schema->apply();
+		$this->check('custom fields: template deleted when the file has none', [ 'updated', null, null, SchemaFiles::statusSynced ], [
+			$this->action($results, 'cf_img'), $templates->get("field-{$p}cf_img"), $templates->get("field-x-{$p}cf_img"), $this->status('cf_img'),
+		]);
+
+		// what the field editor does, written back
+		$this->schema->addHooks();
+		$template = $templates->add("field-{$p}cf_img", [ 'noGlobal' => true, 'noParents' => true ]);
+		$after = $file->read($this->file('cf_img'));
+		$this->check('custom fields: write-back follows the template being added', [], $after['customFields'] ?? null);
+		$template->fieldgroup->add($fields->get("{$p}cf_a"));
+		$template->fieldgroup->add($fields->get("{$p}cf_b"));
+		$template->fieldgroup->save();
+		$inContext = $template->fieldgroup->getFieldContext("{$p}cf_b");
+		$inContext->label = 'Context by API';
+		$template->fieldgroup->saveFieldContext($inContext);
+		$after = $file->read($this->file('cf_img'));
+		$this->check('custom fields: write-back follows fields and contexts', [ [ "{$p}cf_a", "{$p}cf_b" ], 'Context by API' ], [ $after['customFields'] ?? null, $after['fieldContexts']["{$p}cf_b"]['label'] ?? '' ]);
+		$templates->rename($template, "field-x-{$p}cf_img");
+		$after = $file->read($this->file('cf_img'));
+		$this->check('custom fields: write-back follows disabling', true, $after['customFieldsDisabled'] ?? null);
+		$templates->rename($template, "field-{$p}cf_img");
+		$after = $file->read($this->file('cf_img'));
+		$this->check('custom fields: write-back follows enabling', false, isset($after['customFieldsDisabled']));
+		$inner = $fields->get("{$p}cf_a");
+		$inner->name = "{$p}cf_c";
+		$fields->save($inner);
+		$after = $file->read($this->file('cf_img'));
+		$this->check('custom fields: write-back follows the rename of a custom field', [ "{$p}cf_c", "{$p}cf_b" ], $after['customFields']);
+		$field = $fields->get("{$p}cf_img");
+		$field->name = "{$p}cf_pics";
+		$fields->save($field);
+		$after = is_file($this->file('cf_pics')) ? $file->read($this->file('cf_pics')) : [];
+		$this->check('custom fields: write-back follows the rename of the field', [ false, [ "{$p}cf_c", "{$p}cf_b" ], [ "{$p}cf_c", "{$p}cf_b" ] ], [
+			is_file($this->file('cf_img')), $after['customFields'] ?? null, $names("field-{$p}cf_pics"),
+		]);
+		$this->check('custom fields: no template files written', [ [], SchemaFiles::statusSynced ], [ $listed(), $this->status('cf_pics') ]);
+		$this->schema->removeHooks();
+
+		// renamed by a file, with a change to the custom fields in the same run
+		$after['name'] = "{$p}cf_img";
+		$after['customFields'] = [ "{$p}cf_b", "{$p}cf_c" ];
+		$files->unlink($this->file('cf_pics'));
+		$file->write($this->file('cf_img'), $after);
+		$results = $this->schema->apply();
+		$this->check('custom fields: renamed, and its template with it', [ true, [ "{$p}cf_b", "{$p}cf_c" ], null ], [
+			strpos($this->action($results, 'cf_img'), 'renamed') === 0, $names("field-{$p}cf_img"), $templates->get("field-{$p}cf_pics"),
+		]);
+		$this->check('custom fields: synced after rename', SchemaFiles::statusSynced, $this->status('cf_img'));
+
+		// deletes
+		$files->unlink($this->file('cf_b'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('custom fields: a field still listed is kept', [ true, true ], [ strpos($this->action($results, 'cf_b'), 'blocked: not deleted because field') === 0, $fields->get("{$p}cf_b") instanceof Field ]);
+		$files->unlink($this->file('cf_img'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('custom fields: field deleted with its template, then what it listed', [ 'deleted', 'deleted', null, null, null ], [
+			$this->action($results, 'cf_img'), $this->action($results, 'cf_b'), $fields->get("{$p}cf_img"), $fields->get("{$p}cf_b"), $templates->get("field-{$p}cf_img"),
+		]);
 	}
 
 	/**
@@ -968,6 +1115,10 @@ class WireTest_SchemaFiles extends WireTest {
 		$file->write($this->file('tp_text3'), $textData);
 		$dataA['sortfield'] = "-{$p}tp_text3";
 		$file->write($this->tfile('tp_a'), $dataA);
+		$dataB['fields'] = [ 'title', "{$p}tp_text3", "{$p}tp_ref2" ];
+		$file->write($this->tfile('tp_b2'), $dataB);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('template: dry run does not take a field listed by its new name as removed', 'would update', $this->action($results, 'tp_b2'));
 		$dataB['fields'] = [ 'title', "{$p}tp_ref2" ];
 		$file->write($this->tfile('tp_b2'), $dataB);
 		$results = $this->schema->apply();
