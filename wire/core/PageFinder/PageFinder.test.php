@@ -33,6 +33,7 @@ class WireTest_PageFinder extends WireTest {
 		$this->testJoinFieldsWithComparisons();
 		$this->testJoinMultiValueFields();
 		$this->testSortTieBreaker();
+		$this->testHasParent();
 	}
 
 	/**
@@ -336,6 +337,79 @@ class WireTest_PageFinder extends WireTest {
 		}
 	}
 
+	/**
+	 * has_parent matches the same pages with the recursive query and with the pages_parents table, and the
+	 * recursive query reads the real tree when pages_parents is stale (processwire/processwire-requests#617)
+	 *
+	 */
+	protected function testHasParent() {
+		$pages = $this->wire()->pages;
+		$database = $this->wire()->database;
+		$top = $this->getTestPage();
+		$a = $pages->get("parent=$top, name=pagefinder-test-a, include=all");
+		$b = $pages->get("parent=$top, name=pagefinder-test-b, include=all");
+		$c = $pages->get("parent=$top, name=pagefinder-test-c, include=all");
+		// a > a1 > a1x > a1xy, a > a2, b > b1
+		$add = function(Page $parent, $name) use($pages) {
+			return $pages->new(array('template' => $this->childTemplateName, 'parent' => $parent, 'name' => $name, 'status' => 1));
+		};
+		$a1 = $add($a, 'pf-has-parent-a1');
+		$a1x = $add($a1, 'pf-has-parent-a1x');
+		$a1xy = $add($a1x, 'pf-has-parent-a1xy');
+		$a2 = $add($a, 'pf-has-parent-a2');
+		$b1 = $add($b, 'pf-has-parent-b1');
+		$pages->uncacheAll();
+
+		$supported = $database->dialect()->supportsRecursiveCte();
+		$this->li('Recursive queries supported: ' . ($supported ? 'yes' : 'no (fallback only)'));
+
+		$finders = array(
+			'PageFinder' => function() { return $this->wire(new PageFinder()); },
+			'PageFinder2' => function() { return PageFinder2::getInstance($this, true); },
+			'PageFinder (pages_parents)' => function() { return $this->wire(new WireTest_PageFinderNoCte()); },
+			'PageFinder2 (pages_parents)' => function() { return $this->wire(new WireTest_PageFinder2NoCte()); },
+		);
+		$sort = function(array $ids) { $ids = array_map('intval', $ids); sort($ids); return $ids; };
+		$ids = function($finder, $selector) use($sort) { return $sort($finder()->findIDs(new Selectors("$selector, include=all"))); };
+		$in = "template=$this->childTemplateName";
+		$cases = array(
+			"has_parent=$a" => array($a1, $a1x, $a1xy, $a2),
+			"has_parent=$a1" => array($a1x, $a1xy),
+			"has_parent=$a1xy" => array(),
+			"has_parent=$a|$b" => array($a1, $a1x, $a1xy, $a2, $b1),
+			"has_parent=$top, has_parent!=$a" => array($a, $b, $c, $b1),
+			"has_parent=$top, has_parent!=$a|$b" => array($a, $b, $c),
+			"has_parent=$a->path" => array($a1, $a1x, $a1xy, $a2),
+			"has_parent=[name=pf-has-parent-a1x]" => array($a1xy),
+		);
+		foreach($finders as $name => $finder) {
+			foreach($cases as $selector => $expected) {
+				$expected = $sort(array_map(function($p) { return $p->id; }, $expected));
+				$this->check("$name: $selector", $expected, $ids($finder, "$in, $selector"));
+			}
+		}
+
+		// the recursive query reads the tree, so it still matches when pages_parents is missing rows
+		if($supported) {
+			$database->exec('DELETE FROM pages_parents WHERE pages_id IN(' . ((int) $a1->id) . ',' . ((int) $a1x->id) . ')');
+			try {
+				foreach(array('PageFinder', 'PageFinder2') as $name) {
+					$this->check("$name: has_parent=$a with stale pages_parents", $sort(array($a1->id, $a1x->id, $a1xy->id, $a2->id)), $ids($finders[$name], "$in, has_parent=$a"));
+				}
+				$stale = $ids($finders['PageFinder (pages_parents)'], "$in, has_parent=$a");
+				$this->check('pages_parents query misses pages when the table is stale', true, !in_array($a1xy->id, $stale));
+			} finally {
+				$pages->parents()->rebuild($a1);
+				$pages->parents()->rebuild($a1x);
+			}
+		}
+
+		$pages->delete($a1, true);
+		$pages->delete($a2, true);
+		$pages->delete($b1, true);
+		$pages->uncacheAll();
+	}
+
 	public function finish() {
 		$this->cleanupPages();
 		$this->cleanupTemplate();
@@ -571,4 +645,20 @@ class WireTest_PageFinder extends WireTest {
 		$after = PageFinder::getTotalTime();
 		$this->check('testMode accumulates non-decreasing total time', true, $after >= $before);
 	}
+}
+
+/**
+ * PageFinder that matches has_parent with the pages_parents table, as on databases without recursive queries
+ *
+ */
+class WireTest_PageFinderNoCte extends PageFinder {
+	protected function useRecursiveHasParent() { return false; }
+}
+
+/**
+ * PageFinder2 that matches has_parent with the pages_parents table, as on databases without recursive queries
+ *
+ */
+class WireTest_PageFinder2NoCte extends PageFinder2 {
+	protected function useRecursiveHasParent() { return false; }
 }

@@ -172,6 +172,21 @@ class WireDatabaseDialectMySQL extends WireDatabaseDialect {
 	}
 
 	/**
+	 * Supports recursive common table expressions (`WITH RECURSIVE`)?
+	 *
+	 * Requires MySQL 8.0.1+ or MariaDB 10.2.2+.
+	 *
+	 * @return bool
+	 * @since 3.0.279
+	 *
+	 */
+	public function supportsRecursiveCte() {
+		$version = $this->database->getVersion(true);
+		if($this->database->getServerType() === 'MariaDB') return version_compare($version, '10.2.2', '>=');
+		return version_compare($version, '8.0.1', '>=');
+	}
+
+	/**
 	 * Get array of all tables in this database
 	 *
 	 * @return array
