@@ -66,8 +66,10 @@ return [ // please keep alphabetical A-Z
 	'SchemaFiles' => 'SchemaFiles/',
 	'SchemaFilesFields' => 'SchemaFiles/',
 	'SchemaFilesFile' => 'SchemaFiles/',
+	'SchemaFilesItems' => 'SchemaFiles/',
 	'SchemaFilesReferences' => 'SchemaFiles/',
 	'SchemaFilesState' => 'SchemaFiles/',
+	'SchemaFilesTemplates' => 'SchemaFiles/',
 	'Selector' => 'Selectors/',
 	'Textformatter' => 'Module>',
 	'Tfa' => 'Module>', // Trailing '>' translates to Module/Tfa/Tfa.php

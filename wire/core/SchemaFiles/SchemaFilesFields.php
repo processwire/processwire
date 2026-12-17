@@ -21,7 +21,7 @@
  * @since 3.0.279
  *
  */
-class SchemaFilesFields extends Wire {
+class SchemaFilesFields extends SchemaFilesItems {
 
 	/**
 	 * Core Fieldtypes that are fully described by their stored row plus the reference map
@@ -47,115 +47,79 @@ class SchemaFilesFields extends Wire {
 	protected $runtimeFlags = Field::flagFieldgroupContext | Field::flagSystemOverride;
 
 	/**
-	 * @var SchemaFiles
+	 * @return string
 	 *
 	 */
-	protected $schemaFiles;
+	public function kind() {
+		return 'field';
+	}
 
 	/**
-	 * @var array|null Field IDs indexed by uid
+	 * @return string
 	 *
 	 */
-	protected $uids = null;
+	public function dir() {
+		return 'fields';
+	}
 
 	/**
-	 * Construct
-	 *
-	 * @param SchemaFiles $schemaFiles
+	 * @return string
 	 *
 	 */
-	public function __construct(SchemaFiles $schemaFiles) {
-		parent::__construct();
-		$this->schemaFiles = $schemaFiles;
-		$schemaFiles->wire($this);
+	protected function prefix() {
+		return 'f';
+	}
+
+	/**
+	 * @return array
+	 *
+	 */
+	public function getAll() {
+		$items = [];
+		foreach($this->wire()->fields->getAll() as $field) $items[] = $field;
+		return $items;
+	}
+
+	/**
+	 * @param int|string $key
+	 * @return Field|null
+	 *
+	 */
+	public function getItem($key) {
+		$field = $this->wire()->fields->get($key);
+		return $field instanceof Field ? $field : null;
 	}
 
 	/**
 	 * Is the given field a system field?
 	 *
-	 * System fields have a uid derived from their name and are never created or renamed by apply.
-	 *
-	 * @param Field $field
+	 * @param Field $item
 	 * @return bool
 	 *
 	 */
-	public function isSystem(Field $field) {
-		return (bool) ($field->flags & (Field::flagSystem | Field::flagPermanent));
+	public function isSystem($item) {
+		return (bool) ($item->flags & (Field::flagSystem | Field::flagPermanent));
 	}
 
 	/**
-	 * Get the uid of the given field
-	 *
-	 * @param Field $field
-	 * @return string Blank if it has none yet
+	 * @param Field $item
 	 *
 	 */
-	public function uid(Field $field) {
-		if($this->isSystem($field)) return 'f.core.' . $field->name;
-		$uid = $field->get('uid');
-		return is_string($uid) ? $uid : '';
+	protected function save($item) {
+		$this->wire()->fields->save($item);
 	}
 
 	/**
-	 * Generate a new uid for a field
+	 * A field of another type that has the name is not the field a file describes
 	 *
+	 * @param Field $item
+	 * @param array $data
 	 * @return string
 	 *
 	 */
-	public function newUid() {
-		$random = new WireRandom();
-		return 'f.' . $random->alphanumeric(12, [ 'upper' => false, 'disallow' => '01lo' ]);
-	}
-
-	/**
-	 * Get a field by its uid
-	 *
-	 * When several fields share a uid, the one with the lowest ID is returned.
-	 *
-	 * @param string $uid
-	 * @return Field|null
-	 *
-	 */
-	public function getByUid($uid) {
-		if(!is_string($uid) || $uid === '') return null;
-		if($this->uids === null) {
-			$this->uids = [];
-			foreach($this->wire()->fields->getAll() as $field) {
-				$u = $this->uid($field);
-				if($u === '') continue;
-				if(!isset($this->uids[$u]) || $field->id < $this->uids[$u]) $this->uids[$u] = (int) $field->id;
-			}
-		}
-		return isset($this->uids[$uid]) ? $this->wire()->fields->get($this->uids[$uid]) : null;
-	}
-
-	/**
-	 * Forget the cached uid index, after a field was saved
-	 *
-	 */
-	public function reset() {
-		$this->uids = null;
-	}
-
-	/**
-	 * Give the field a uid if it has none, or if another field already has the same one
-	 *
-	 * Saves the field when a uid was assigned.
-	 *
-	 * @param Field $field
-	 * @return string The field's uid
-	 *
-	 */
-	public function assignUid(Field $field) {
-		$uid = $this->uid($field);
-		if($this->isSystem($field)) return $uid;
-		$owner = $this->getByUid($uid);
-		if($uid !== '' && $owner && $owner->id === $field->id) return $uid;
-		$uid = $this->newUid();
-		$field->set('uid', $uid);
-		$this->wire()->fields->save($field);
-		$this->reset();
-		return $uid;
+	public function getMismatch($item, array $data) {
+		$type = $item->type ? $item->type->className() : 'none';
+		return isset($data['type']) && $data['type'] === $type ? '' : "a field named \"$item->name\" exists with type $type";
 	}
 
 	/**
@@ -184,7 +148,7 @@ class SchemaFilesFields extends Wire {
 	 * @return string Blank if it can be managed
 	 *
 	 */
-	public function ___getUnsupportedReason(Field $field) {
+	public function ___getUnsupportedReason($field) {
 		$class = $field->type ? $field->type->className() : '';
 		if($class === '') return 'no Fieldtype';
 		$schemaData = $this->getTypeSchemaData($field);
@@ -290,6 +254,130 @@ class SchemaFilesFields extends Wire {
 	}
 
 	/**
+	 * Work out what it takes to make a fieldgroup hold the given fields with the given contexts
+	 *
+	 * Changes nothing. Used for the fields of a template and for those of a Repeater.
+	 *
+	 * @param Fieldgroup|null $fieldgroup The fieldgroup as it is, or null if it does not exist yet
+	 * @param array $names Field names in order
+	 * @param array $contexts Contexts in schema file form, indexed by field name
+	 * @param array $options
+	 *  - `key` (string): Name of the setting the field names come from, for messages (default='fields')
+	 *  - `pendingFields` (array): Names of fields that have a schema file, accepted though they do not exist yet
+	 *  - `allowDestructive` (bool): Allow removing fields that have values (default=false)
+	 *  - `exclude` (string): Name of a field that may not be among them, such as the Repeater itself
+	 * @return array `[ 'fields' => [ name => Field|null ], 'contexts' => [ name => stored context ], 'removed' => [ Field ] ]`
+	 * @throws WireException if the fieldgroup cannot be made to match
+	 *
+	 */
+	public function planFieldgroup($fieldgroup, $names, $contexts, array $options = []) {
+
+		$fields = $this->wire()->fields;
+		$key = isset($options['key']) ? $options['key'] : 'fields';
+		$pending = isset($options['pendingFields']) && is_array($options['pendingFields']) ? $options['pendingFields'] : [];
+		$exclude = isset($options['exclude']) ? (string) $options['exclude'] : '';
+
+		if(!is_array($names)) throw new WireException("$key must be an array of field names");
+		if(!is_array($contexts)) throw new WireException('fieldContexts must be an array');
+
+		$items = [];
+		foreach($names as $name) {
+			if(!is_string($name) || $name === '') throw new WireException("$key must be an array of field names");
+			if(array_key_exists($name, $items)) throw new WireException("$key: \"$name\" is listed twice");
+			if($exclude !== '' && $name === $exclude) throw new WireException("$key: a repeater cannot contain itself");
+			// by way of the references, so that a field about to be renamed is found by its new name
+			$id = $this->schemaFiles->references()->getId('field', $name);
+			$field = $id ? $fields->get($id) : null;
+			if(!$field && !in_array($name, $pending, true)) {
+				throw new WireException("$key: field \"$name\" not found");
+			}
+			$items[$name] = $field;
+		}
+
+		$stored = [];
+		foreach($contexts as $name => $context) {
+			if(!array_key_exists($name, $items)) throw new WireException("fieldContexts: \"$name\" is not one of the $key");
+			if(!is_array($context)) throw new WireException("fieldContexts: \"$name\" must be an array");
+			if(!$items[$name] || !count($context)) continue;
+			$unresolved = [];
+			$stored[$name] = $this->contextToStored($items[$name], $context, $unresolved);
+			if(count($unresolved)) throw new WireException("fieldContexts: \"$name\": " . implode('; ', $unresolved));
+		}
+
+		$removed = [];
+		if($fieldgroup) {
+			foreach($fieldgroup as $field) {
+				/** @var Field $field */
+				if(array_key_exists($field->name, $items)) continue;
+				$removed[] = $field;
+				if(!empty($options['allowDestructive'])) continue;
+				foreach($fieldgroup->getTemplates() as $template) {
+					if(!$this->hasValues($field, $template)) continue;
+					throw new WireException(
+						"would remove field \"$field->name\" and the values it has on pages using template \"$template->name\" " .
+						"(allow destructive changes to proceed)"
+					);
+				}
+			}
+		}
+
+		return [ 'fields' => $items, 'contexts' => $stored, 'removed' => $removed ];
+	}
+
+	/**
+	 * Make a fieldgroup hold the fields and contexts that planFieldgroup() worked out
+	 *
+	 * Removing a field deletes the values it has on the pages of the templates that use the fieldgroup.
+	 *
+	 * @param Fieldgroup $fieldgroup
+	 * @param array $plan Return value of planFieldgroup(), in which every field exists
+	 *
+	 */
+	public function applyFieldgroup(Fieldgroup $fieldgroup, array $plan) {
+
+		$current = [];
+		foreach($fieldgroup as $field) $current[] = $field->name;
+
+		if($current !== array_keys($plan['fields'])) {
+			foreach($plan['removed'] as $field) $fieldgroup->remove($field);
+			foreach($plan['fields'] as $field) {
+				// taken out and added back so that the fields end up in the given order
+				$fieldgroup->softRemove($field);
+				$fieldgroup->add($field);
+			}
+			$fieldgroup->save();
+		}
+
+		foreach($plan['fields'] as $name => $field) {
+			$context = isset($plan['contexts'][$name]) ? $plan['contexts'][$name] : [];
+			$existing = $fieldgroup->getFieldContextArray($field->id);
+			ksort($existing);
+			if($context === $existing) continue;
+			$fieldgroup->setFieldContextArray($field->id, $context);
+			$fieldgroup->saveFieldContext($fieldgroup->getFieldContext($field->id));
+		}
+	}
+
+	/**
+	 * Get the fields of a fieldgroup and their contexts in schema file form
+	 *
+	 * @param Fieldgroup $fieldgroup
+	 * @return array `[ names in order, [ name => context ] ]`, the second with only the fields that have a context
+	 *
+	 */
+	public function exportFieldgroup(Fieldgroup $fieldgroup) {
+		$names = [];
+		$contexts = [];
+		foreach($fieldgroup as $field) {
+			/** @var Field $field */
+			$names[] = $field->name;
+			$context = $fieldgroup->getFieldContextArray($field->id);
+			if(count($context)) $contexts[$field->name] = $this->contextToPortable($field, $context);
+		}
+		return [ $names, $contexts ];
+	}
+
+	/**
 	 * Does the given field have any values on pages that use the given template?
 	 *
 	 * Rows in which every column is blank or null do not count. A language field stores such a
@@ -358,7 +446,7 @@ class SchemaFilesFields extends Wire {
 	 * @return array
 	 *
 	 */
-	public function export(Field $field) {
+	public function export($field) {
 		$data = $this->storedData($field);
 		unset($data['uid']);
 		foreach($this->getLocalKeys($field) as $key) unset($data[$key]);
@@ -408,7 +496,7 @@ class SchemaFilesFields extends Wire {
 				if($fields->get($name)) throw new WireException("cannot rename to \"$name\" because that name is in use");
 			}
 		} else {
-			if(strpos($uid, 'f.core.') === 0) throw new WireException('system fields are not created by apply');
+			if($this->isSystemUid($uid)) throw new WireException('system fields are not created by apply');
 			if(!$this->wire()->fieldtypes->get($type)) throw new WireException("$type is not installed");
 			$field = $fields->newField($type);
 		}
@@ -431,7 +519,7 @@ class SchemaFilesFields extends Wire {
 		}
 
 		$unresolved = [];
-		$new = $this->schemaFiles->references()->toStored($new, $this->getReferences($field), $unresolved);
+		$new = $this->schemaFiles->references()->toStored($new, $this->getReferences($field), $unresolved, $this->pending($options));
 		if(count($unresolved)) throw new WireException('unresolved: ' . implode('; ', $unresolved));
 
 		return [ $field, $new, $schemaData ];
@@ -450,7 +538,7 @@ class SchemaFilesFields extends Wire {
 	public function apply(array $data, $field = null, array $options = []) {
 
 		// everything the data refers to has to exist by now
-		unset($options['pendingFields']);
+		unset($options['pendingFields'], $options['pendingTemplates'], $options['pendingFieldgroups']);
 
 		list($field, $new, $schemaData) = $this->check($data, $field, $options);
 		$fields = $this->wire()->fields;

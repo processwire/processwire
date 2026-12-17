@@ -1,14 +1,14 @@
 <?php namespace ProcessWire;
 
 /**
- * Schema files: fields kept as versioned files
+ * Schema files: fields and templates kept as versioned files
  *
- * #pw-summary Keeps the definition of each field in a file under /site/schema/, so that schema can be versioned and deployed.
+ * #pw-summary Keeps the definition of each field and template in a file under /site/schema/, so that schema can be versioned and deployed.
  *
  * #pw-body =
  * WORK IN PROGRESS: this feature is not yet ready for use. The file format, the uid scheme
- * and the commands may all change without a migration path. Only fields are handled so far,
- * and only Fieldtypes whose configuration is fully in the field's own row.
+ * and the commands may all change without a migration path. Fields and templates are handled
+ * so far, and only the Fieldtypes that say they support it or keep everything in the field's row.
  *
  * The database remains what ProcessWire reads at runtime. Files are written from the
  * database with `export` and written to the database with `apply`. Nothing happens
@@ -66,6 +66,12 @@ class SchemaFiles extends Wire implements CliModule {
 	protected $fields = null;
 
 	/**
+	 * @var SchemaFilesTemplates|null
+	 *
+	 */
+	protected $templates = null;
+
+	/**
 	 * @var SchemaFilesState|null
 	 *
 	 */
@@ -114,7 +120,7 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Get the path where schema files are kept
 	 *
-	 * @param string $kind Optionally 'fields' for that directory
+	 * @param string $kind Optionally 'fields' or 'templates' for that directory
 	 * @return string
 	 *
 	 */
@@ -152,6 +158,37 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
+	 * @return SchemaFilesTemplates
+	 *
+	 */
+	public function templates() {
+		if($this->templates === null) $this->templates = new SchemaFilesTemplates($this);
+		return $this->templates;
+	}
+
+	/**
+	 * Get the helper for each kind of item, in the order they are applied
+	 *
+	 * @return SchemaFilesItems[] Indexed by kind: 'field' and 'template'
+	 *
+	 */
+	public function kinds() {
+		return [ 'field' => $this->fields(), 'template' => $this->templates() ];
+	}
+
+	/**
+	 * Get the helper for one kind of item
+	 *
+	 * @param string|Field|Template $kind Kind, or an item of that kind
+	 * @return SchemaFilesItems
+	 *
+	 */
+	public function api($kind) {
+		if(is_object($kind)) $kind = $kind instanceof Template ? 'template' : 'field';
+		return $kind === 'template' ? $this->templates() : $this->fields();
+	}
+
+	/**
 	 * @return SchemaFilesState
 	 *
 	 */
@@ -165,29 +202,31 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 * @param array $a
 	 * @param array $b
+	 * @param string $kind
 	 * @return bool
 	 *
 	 */
-	protected function same(array $a, array $b) {
-		return $this->file()->hash($this->comparable($a)) === $this->file()->hash($this->comparable($b));
+	protected function same(array $a, array $b, $kind = 'field') {
+		return $this->file()->hash($this->comparable($a, $kind)) === $this->file()->hash($this->comparable($b, $kind));
 	}
 
 	/**
 	 * Get schema data in the form used for comparison: no uid, and with the settings every item has
 	 *
 	 * A hand-written file may leave out "label" and "flags", which is the same as blank and 0,
-	 * may have a "collapsed" of 0 or a "columnWidth" of 100, which is the same as neither,
+	 * may spell out settings that have their default value, which is the same as leaving them out,
 	 * and may have settings that are indexed by name in any order.
 	 *
 	 * @param array $data
+	 * @param string $kind
 	 * @return array
 	 *
 	 */
-	protected function comparable(array $data) {
+	protected function comparable(array $data, $kind = 'field') {
 		unset($data['uid']);
-		if(!isset($data['label'])) $data['label'] = '';
+		if($kind === 'field' && !isset($data['label'])) $data['label'] = '';
 		if(!isset($data['flags'])) $data['flags'] = 0;
-		$data = $this->fields()->withoutDefaults($data);
+		$data = $this->api($kind)->withoutDefaults($data);
 		foreach($data as $key => $value) {
 			if(is_array($value)) $data[$key] = $this->sortKeyed($value);
 		}
@@ -214,22 +253,39 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Read all field files
+	 * Was the given item asked for by name?
 	 *
-	 * @return array Indexed by filename, each `[ 'data' => array ]` or `[ 'error' => string ]`, sorted by item name
+	 * @param array $names Names as given to export() or apply(), each optionally as "field:name" or "template:name"
+	 * @param string $kind
+	 * @param string $name
+	 * @return bool True also when no names were given
 	 *
 	 */
-	protected function readFieldFiles() {
+	protected function named(array $names, $kind, $name) {
+		return !count($names) || in_array($name, $names, true) || in_array("$kind:$name", $names, true);
+	}
+
+	/**
+	 * Read all files of one kind
+	 *
+	 * @param string $kind
+	 * @return array Indexed by filename, each `[ 'kind' => string, 'data' => array ]` or with 'error' rather than 'data', sorted by item name
+	 *
+	 */
+	protected function readFiles($kind) {
 		$files = [];
-		$path = $this->path('fields');
+		$path = $this->path($this->api($kind)->dir());
 		if(!is_dir($path)) return $files;
 		foreach(glob($path . '*.php') as $file) {
 			try {
 				$data = $this->file()->read($file);
-				if(empty($data['name']) || empty($data['type'])) throw new WireException(basename($file) . ': "name" and "type" are required');
-				$files[$file] = [ 'data' => $data, 'sort' => (string) $data['name'] ];
+				if($kind === 'field' && (empty($data['name']) || empty($data['type']))) {
+					throw new WireException(basename($file) . ': "name" and "type" are required');
+				}
+				if(empty($data['name']) || !is_string($data['name'])) throw new WireException(basename($file) . ': "name" is required');
+				$files[$file] = [ 'kind' => $kind, 'data' => $data, 'sort' => $data['name'] ];
 			} catch(WireException $e) {
-				$files[$file] = [ 'error' => $e->getMessage(), 'sort' => basename($file, '.php') ];
+				$files[$file] = [ 'kind' => $kind, 'error' => $e->getMessage(), 'sort' => basename($file, '.php') ];
 			}
 		}
 		uasort($files, function($a, $b) { return strcmp($a['sort'], $b['sort']); });
@@ -237,18 +293,19 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Work out where one field file stands against the database
+	 * Work out where one schema file stands against the database
 	 *
 	 * @param string $file
-	 * @param array $info One entry from readFieldFiles()
-	 * @return array Item with keys: kind, name, uid, status, note, file, fileData, dbData, baseData, field
+	 * @param array $info One entry from readFiles()
+	 * @return array Item with keys: kind, name, uid, status, note, file, fileData, dbData, baseData, item
 	 *
 	 */
-	protected function getFieldFileItem($file, array $info) {
+	protected function getFileItem($file, array $info) {
 
+		$kind = $info['kind'];
 		$item = [
-			'kind' => 'field', 'name' => $info['sort'], 'uid' => '', 'status' => self::statusInvalid, 'note' => '',
-			'file' => $file, 'fileData' => null, 'dbData' => null, 'baseData' => null, 'field' => null,
+			'kind' => $kind, 'name' => $info['sort'], 'uid' => '', 'status' => self::statusInvalid, 'note' => '',
+			'file' => $file, 'fileData' => null, 'dbData' => null, 'baseData' => null, 'item' => null,
 		];
 
 		if(isset($info['error'])) {
@@ -256,58 +313,56 @@ class SchemaFiles extends Wire implements CliModule {
 			return $item;
 		}
 
-		$api = $this->fields();
+		$api = $this->api($kind);
 		$data = $info['data'];
 		$uid = isset($data['uid']) ? (string) $data['uid'] : '';
 		$item['fileData'] = $data;
 		$item['uid'] = $uid;
-		$field = $api->getByUid($uid);
+		$object = $api->getByUid($uid);
 		$adopt = false;
 
-		if(!$field) {
-			$byName = $this->wire()->fields->get($data['name']);
+		if(!$object) {
+			$byName = $api->getItem($data['name']);
 			if($byName) {
-				$sameType = $byName->type && $byName->type->className() === $data['type'];
+				$mismatch = $api->getMismatch($byName, $data);
 				$byNameUid = $api->uid($byName);
-				if($sameType && ($uid === '' || $byNameUid === '')) {
-					$field = $byName;
+				if($mismatch === '' && ($uid === '' || $byNameUid === '')) {
+					$object = $byName;
 					$adopt = $uid !== '';
 				} else {
 					$item['status'] = self::statusBlocked;
-					$item['note'] = $sameType
-						? "another field named \"$data[name]\" has uid $byNameUid"
-						: "a field named \"$data[name]\" exists with type " . ($byName->type ? $byName->type->className() : 'none');
+					$item['note'] = $mismatch === '' ? "another $kind named \"$data[name]\" has uid $byNameUid" : $mismatch;
 					return $item;
 				}
 			}
 		}
 
-		if(!$field) {
+		if(!$object) {
 			$item['status'] = self::statusNew;
 			return $item;
 		}
 
-		$item['field'] = $field;
-		$reason = $api->getUnsupportedReason($field);
+		$item['item'] = $object;
+		$reason = $api->isListed($object) ? $api->getUnsupportedReason($object) : 'it belongs to the schema file of the field that generated it';
 		if($reason !== '') {
 			$item['status'] = self::statusBlocked;
 			$item['note'] = $reason;
 			return $item;
 		}
 
-		$dbData = $api->export($field);
-		$baseData = $this->state()->get('field', $uid !== '' ? $uid : $dbData['uid']);
+		$dbData = $api->export($object);
+		$baseData = $this->state()->get($kind, $uid !== '' ? $uid : $dbData['uid']);
 		$item['dbData'] = $dbData;
 		$item['baseData'] = $baseData;
-		if($field->name !== $data['name']) $item['note'] = "named \"$field->name\" in the database";
+		if($object->name !== $data['name']) $item['note'] = "named \"$object->name\" in the database";
 
-		if($this->same($data, $dbData)) {
+		if($this->same($data, $dbData, $kind)) {
 			$item['status'] = $adopt ? self::statusAdopt : self::statusSynced;
 		} else if($baseData === null) {
 			$item['status'] = self::statusPending;
 		} else {
-			$fileChanged = !$this->same($data, $baseData);
-			$dbChanged = !$this->same($dbData, $baseData);
+			$fileChanged = !$this->same($data, $baseData, $kind);
+			$dbChanged = !$this->same($dbData, $baseData, $kind);
 			if($fileChanged && $dbChanged) {
 				$item['status'] = self::statusConflict;
 			} else {
@@ -321,35 +376,38 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Get every item with where it stands: each schema file, and each field with no file
+	 * Get every item with where it stands: each schema file, and each field and template with no file
 	 *
-	 * @return array Items, see getFieldFileItem() for the keys
+	 * @param string $kind Optionally only 'field' or 'template'
+	 * @return array Items, see getFileItem() for the keys
 	 *
 	 */
-	public function getItems() {
-		$api = $this->fields();
-		$api->reset();
+	public function getItems($kind = '') {
 		$items = [];
-		$seen = [];
-		foreach($this->readFieldFiles() as $file => $info) {
-			$item = $this->getFieldFileItem($file, $info);
-			if($item['field']) $seen[$item['field']->id] = true;
-			$items[] = $item;
-		}
-		$tracked = $this->state()->getNames('field');
-		foreach($this->wire()->fields->getAll() as $field) {
-			if(isset($seen[$field->id])) continue;
-			$reason = $api->getUnsupportedReason($field);
-			$uid = $api->uid($field);
-			if($reason !== '') {
-				$status = self::statusUnmanaged;
-			} else {
-				$status = $uid !== '' && isset($tracked[$uid]) ? self::statusMissing : self::statusUntracked;
+		foreach($this->kinds() as $k => $api) {
+			if($kind !== '' && $kind !== $k) continue;
+			$api->reset();
+			$seen = [];
+			foreach($this->readFiles($k) as $file => $info) {
+				$item = $this->getFileItem($file, $info);
+				if($item['item']) $seen[$item['item']->id] = true;
+				$items[] = $item;
 			}
-			$items[] = [
-				'kind' => 'field', 'name' => $field->name, 'uid' => $uid, 'status' => $status, 'note' => $reason,
-				'file' => '', 'fileData' => null, 'dbData' => null, 'baseData' => null, 'field' => $field,
-			];
+			$tracked = $this->state()->getNames($k);
+			foreach($api->getAll() as $object) {
+				if(isset($seen[$object->id]) || !$api->isListed($object)) continue;
+				$reason = $api->getUnsupportedReason($object);
+				$uid = $api->uid($object);
+				if($reason !== '') {
+					$status = self::statusUnmanaged;
+				} else {
+					$status = $uid !== '' && isset($tracked[$uid]) ? self::statusMissing : self::statusUntracked;
+				}
+				$items[] = [
+					'kind' => $k, 'name' => $object->name, 'uid' => $uid, 'status' => $status, 'note' => $reason,
+					'file' => '', 'fileData' => null, 'dbData' => null, 'baseData' => null, 'item' => $object,
+				];
+			}
 		}
 		return $items;
 	}
@@ -362,8 +420,9 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function getDiff(array $item) {
-		$fileData = $this->comparable(is_array($item['fileData']) ? $item['fileData'] : []);
-		$dbData = $this->comparable(is_array($item['dbData']) ? $item['dbData'] : []);
+		$kind = isset($item['kind']) ? $item['kind'] : 'field';
+		$fileData = $this->comparable(is_array($item['fileData']) ? $item['fileData'] : [], $kind);
+		$dbData = $this->comparable(is_array($item['dbData']) ? $item['dbData'] : [], $kind);
 		return $this->getDiffValues($dbData, $fileData);
 	}
 
@@ -407,37 +466,45 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Write fields from the database to their schema files
+	 * Write fields and templates from the database to their schema files
 	 *
-	 * Assigns a uid to each exported field that has none.
+	 * Assigns a uid to each exported item that has none.
 	 *
-	 * @param array $names Names of fields to export, or empty for all that can be managed
-	 * @return array Results, each `[ 'name' => string, 'action' => string, 'note' => string ]`
+	 * @param array $names Names of the fields and templates to export, or empty for all that can be managed.
+	 *   A name can be given as "field:name" or "template:name" where both kinds have one.
+	 * @return array Results, each `[ 'kind' => string, 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
 	public function export(array $names = []) {
-		$api = $this->fields();
-		$api->reset();
 		$results = [];
+		$found = [];
 		self::$suspended++;
 		try {
-			foreach($this->wire()->fields->getAll() as $field) {
-				if(count($names) && !in_array($field->name, $names, true)) continue;
-				$reason = $api->getUnsupportedReason($field);
-				if($reason !== '') {
-					if(count($names)) $results[] = [ 'name' => $field->name, 'action' => 'skipped', 'note' => $reason ];
-					continue;
+			foreach($this->kinds() as $kind => $api) {
+				$api->reset();
+				foreach($api->getAll() as $object) {
+					if(!$this->named($names, $kind, $object->name)) continue;
+					$found[$object->name] = true;
+					$found["$kind:$object->name"] = true;
+					$reason = $api->isListed($object) ? $api->getUnsupportedReason($object) : 'it belongs to the schema file of the field that generated it';
+					if($reason !== '') {
+						if(count($names)) $results[] = [ 'kind' => $kind, 'name' => $object->name, 'action' => 'skipped', 'note' => $reason ];
+						continue;
+					}
+					$api->assignUid($object);
+					$note = '';
+					$written = $this->writeFile($object, $note);
+					$results[] = [ 'kind' => $kind, 'name' => $object->name, 'action' => $written ? 'written' : 'unchanged', 'note' => $note ];
 				}
-				$api->assignUid($field);
-				$note = '';
-				$written = $this->writeFieldFile($field, $note);
-				$results[] = [ 'name' => $field->name, 'action' => $written ? 'written' : 'unchanged', 'note' => $note ];
 			}
 		} finally {
 			self::$suspended--;
 		}
 		foreach($names as $name) {
-			if(!$this->wire()->fields->get($name)) $results[] = [ 'name' => $name, 'action' => 'skipped', 'note' => 'no such field' ];
+			if(isset($found[$name])) continue;
+			$kind = strpos($name, 'template:') === 0 ? 'template' : 'field';
+			$note = strpos($name, ':') ? "no such $kind" : 'no such field or template';
+			$results[] = [ 'kind' => $kind, 'name' => $name, 'action' => 'skipped', 'note' => $note ];
 		}
 		return $results;
 	}
@@ -445,56 +512,165 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Make the database match the schema files
 	 *
-	 * Creates fields that have a file and no database item, changes settings, and renames.
-	 * Never changes a field's type. Items where the database changed since the last sync (drift,
-	 * conflict) are left alone unless the `force` option is used. A field whose file was removed
-	 * since the last sync is reported, and deleted only with the `allowDelete` option.
+	 * Creates the fields and templates that have a file and no database item, changes settings,
+	 * renames, and makes each template have the fields its file lists. Never changes a field's
+	 * type. Items where the database changed since the last sync (drift, conflict) are left
+	 * alone unless the `force` option is used. An item whose file was removed since the last
+	 * sync is reported, and deleted only with the `allowDelete` option.
 	 *
 	 * @param array $options
-	 *  - `names` (array): Only apply the files for these field names (default=[] for all)
+	 *  - `names` (array): Only apply the files for these field and template names (default=[] for all)
 	 *  - `dryRun` (bool): Report what would be done without doing it (default=false)
 	 *  - `force` (bool): Also apply files where the database has changed since the last sync (default=false)
-	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option (default=false)
-	 *  - `allowDelete` (bool): Delete the fields whose file was removed since the last sync, with their values (default=false)
-	 * @return array Results, each `[ 'name' => string, 'action' => string, 'note' => string ]`
+	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option
+	 *     or removing a field from a template (default=false)
+	 *  - `allowDelete` (bool): Delete the fields (with their values) and templates whose file was
+	 *     removed since the last sync (default=false)
+	 * @return array Results, each `[ 'kind' => string, 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
 	public function apply(array $options = []) {
 
 		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false, 'allowDelete' => false ], $options);
-		$api = $this->fields();
 		$results = [];
+		$files = [];
+		$applyOptions = [
+			'allowDestructive' => $options['allowDestructive'],
+			'pendingFields' => [], 'pendingTemplates' => [], 'pendingFieldgroups' => [],
+		];
 
 		self::$suspended++;
 
-		$files = $this->readFieldFiles();
-		$pending = [];
-		foreach($files as $info) $pending[] = $info['sort'];
-		$applyOptions = [ 'allowDestructive' => $options['allowDestructive'], 'pendingFields' => $pending ];
+		try {
+			foreach(array_keys($this->kinds()) as $kind) {
+				foreach($this->readFiles($kind) as $file => $info) {
+					$files[$file] = $info;
+					$applyOptions[$kind === 'field' ? 'pendingFields' : 'pendingTemplates'][] = $info['sort'];
+					if($kind !== 'template' || !isset($info['data']['fields'])) continue;
+					$applyOptions['pendingFieldgroups'][] = empty($info['data']['fieldgroup']) ? $info['sort'] : (string) $info['data']['fieldgroup'];
+				}
+			}
 
-		// a file that could not be applied is tried again after the others, since it may refer to
-		// a field that one of them creates or renames
+			// where each file stands before anything is applied: what apply changes in the database
+			// along the way, such as the name of a field in the templates that list it, is not drift
+			$options['before'] = [];
+			foreach($files as $file => $info) $options['before'][$file] = $this->getFileItem($file, $info)['status'];
+
+			// likewise for the items whose file was removed: were they as last synced before this run?
+			$options['unchanged'] = [];
+			foreach($this->getItems() as $item) {
+				if($item['status'] !== self::statusMissing) continue;
+				$base = (array) $this->state()->get($item['kind'], $item['uid']);
+				$options['unchanged']["$item[kind]:$item[uid]"] = $this->same($this->api($item['kind'])->export($item['item']), $base, $item['kind']);
+			}
+
+			// a file can refer to an item by the name another file renames it to
+			$aliases = [];
+			foreach($files as $info) {
+				$uid = isset($info['data']['uid']) ? (string) $info['data']['uid'] : '';
+				$object = $uid === '' ? null : $this->api($info['kind'])->getByUid($uid);
+				if($object && $object->name !== $info['sort']) $aliases[$info['kind']][$info['sort']] = (int) $object->id;
+			}
+			$this->references()->setAliases($aliases);
+
+			$created = [];
+			$blocked = $this->applyFiles($files, $options, $applyOptions, $results, $created);
+
+			if(count($blocked) && !$options['dryRun']) {
+				// what is left may be waiting on each other, as when a new template lists a new Page
+				// field that selects pages using that template: the new templates are created with
+				// nothing but their name, so that everything has something to refer to
+				foreach($blocked as $file => $info) {
+					if($info['kind'] !== 'template' || !$this->named($options['names'], 'template', $info['sort'])) continue;
+					$this->templates()->reset();
+					$item = $this->getFileItem($file, $info);
+					if($item['status'] !== self::statusNew) continue;
+					try {
+						$this->templates()->createShell($item['fileData']);
+						$created[$file] = true;
+					} catch(\Exception $e) {
+						// reported as blocked by the pass that follows
+					}
+				}
+				if(count($created)) $this->applyFiles($blocked, $options, $applyOptions, $results, $created);
+			}
+
+			if(!$options['dryRun']) {
+				// bring the record of the last sync up to date for what this run changed without
+				// applying the item's own file, so that it is not taken for drift by the next run
+				foreach($files as $file => $info) {
+					if(isset($info['error'])) continue;
+					$kind = $info['kind'];
+					$this->api($kind)->reset();
+					$item = $this->getFileItem($file, $info);
+					if($item['dbData'] === null) continue;
+					$before = $options['before'][$file];
+					if($item['status'] === self::statusSynced) {
+						// applied early, and the same as its file only now that what it refers to was renamed
+						if($item['baseData'] === null || !$this->same($item['baseData'], $item['fileData'], $kind)) {
+							$this->state()->set($kind, array_merge($item['fileData'], [ 'uid' => $item['dbData']['uid'] ]));
+						}
+						if(isset($results[$file]) && strpos($results[$file]['note'], 'read back differently') !== false) $results[$file]['note'] = '';
+					} else if($before === self::statusPending || $before === self::statusSynced) {
+						// not applied, or not in full: the database had no changes of its own before this
+						// run, so what differs from the record now is the doing of this run
+						if($item['baseData'] !== null && !$this->same($item['baseData'], $item['dbData'], $kind)) {
+							$this->state()->set($kind, $item['dbData']);
+						}
+					}
+				}
+			}
+
+			$results = array_values($results);
+			foreach($this->applyDeletes($options) as $result) $results[] = $result;
+
+		} finally {
+			$this->references()->setAliases([]);
+			self::$suspended--;
+		}
+
+		return $results;
+	}
+
+	/**
+	 * Apply the given schema files, trying those that could not be applied again while that gets anywhere
+	 *
+	 * A file that cannot be applied is tried again after the others, since it may refer to an
+	 * item that one of them creates or renames.
+	 *
+	 * @param array $files Entries from readFiles() indexed by filename, fields before templates
+	 * @param array $options As given to apply()
+	 * @param array $applyOptions Options for the check() and apply() of each kind
+	 * @param array $results Results indexed by filename, added to and updated
+	 * @param array $created Filenames of the templates that were created with only their name
+	 * @return array The files that could not be applied
+	 *
+	 */
+	protected function applyFiles(array $files, array $options, array $applyOptions, array &$results, array $created = []) {
+
 		do {
 			$retry = [];
 			$numBlocked = count($files);
 
 			foreach($files as $file => $info) {
 
-				if(count($options['names']) && !in_array($info['sort'], $options['names'], true)) continue;
+				$kind = $info['kind'];
+				if(!$this->named($options['names'], $kind, $info['sort'])) continue;
 
 				// resolved one at a time, since applying one file can create the item another file refers to
+				$api = $this->api($kind);
 				$api->reset();
-				$item = $this->getFieldFileItem($file, $info);
+				$item = $this->getFileItem($file, $info);
 				$status = $item['status'];
-				$result = [ 'name' => $item['name'], 'action' => $status, 'note' => $item['note'] ];
+				$result = [ 'kind' => $kind, 'name' => $item['name'], 'action' => $status, 'note' => $item['note'] ];
 				$data = $item['fileData'];
-				$field = $item['field'];
+				$object = $item['item'];
 
 				if($status === self::statusSynced) {
 					// tried again and now the same, because another file's rename was all it waited for
 					unset($results[$file]);
-					if(!$options['dryRun'] && ($item['baseData'] === null || !$this->same($item['baseData'], $data))) {
-						$this->state()->set('field', array_merge($data, [ 'uid' => $item['dbData']['uid'] ]));
+					if(!$options['dryRun'] && ($item['baseData'] === null || !$this->same($item['baseData'], $data, $kind))) {
+						$this->state()->set($kind, array_merge($data, [ 'uid' => $item['dbData']['uid'] ]));
 					}
 					continue;
 				}
@@ -505,7 +681,11 @@ class SchemaFiles extends Wire implements CliModule {
 					continue;
 				}
 
-				if(($status === self::statusDrift || $status === self::statusConflict) && !$options['force']) {
+				$before = isset($options['before'][$file]) ? $options['before'][$file] : $status;
+				$drifted = $status === self::statusDrift || $status === self::statusConflict;
+				if($drifted && $before !== self::statusDrift && $before !== self::statusConflict && $before !== self::statusBlocked) $drifted = false;
+
+				if($drifted && !$options['force']) {
 					$result['note'] = trim("$result[note], skipped because the database changed (export to keep it, or apply with force)", ', ');
 					$results[$file] = $result;
 					continue;
@@ -513,20 +693,20 @@ class SchemaFiles extends Wire implements CliModule {
 
 				try {
 					if($options['dryRun']) {
-						$api->check($data, $field, $applyOptions);
+						$api->check($data, $object, $applyOptions);
 						$result['action'] = "would " . $this->applyVerb($status, $item);
 					} else {
-						$verb = $this->applyVerb($status, $item, true);
-						$field = $api->apply($data, $field, $applyOptions);
-						$dbData = $api->export($field);
-						$this->state()->set('field', $dbData);
+						$verb = isset($created[$file]) ? 'created' : $this->applyVerb($status, $item, true);
+						$object = $api->apply($data, $object, $applyOptions);
+						$dbData = $api->export($object);
+						$this->state()->set($kind, $dbData);
 						$result['action'] = $verb;
 						if(empty($data['uid'])) {
-							$this->file()->write($file, array_merge($data, [ 'uid' => $dbData['uid'] ]), "Schema file for field \"$field->name\"");
+							$this->file()->write($file, array_merge($data, [ 'uid' => $dbData['uid'] ]), "Schema file for $kind \"$object->name\"");
 						}
-						if(!$this->same($data, $dbData)) {
+						if(!$this->same($data, $dbData, $kind)) {
 							$keys = [];
-							foreach($this->getDiff([ 'fileData' => $data, 'dbData' => $dbData ]) as $d) $keys[] = $d['key'];
+							foreach($this->getDiff([ 'kind' => $kind, 'fileData' => $data, 'dbData' => $dbData ]) as $d) $keys[] = $d['key'];
 							$result['note'] = 'saved, but these settings read back differently: ' . implode(', ', $keys);
 						}
 					}
@@ -543,22 +723,18 @@ class SchemaFiles extends Wire implements CliModule {
 
 		} while(count($files) && count($files) < $numBlocked);
 
-		$results = array_values($results);
-
-		foreach($this->applyDeletes($options) as $result) $results[] = $result;
-
-		self::$suspended--;
-
-		return $results;
+		return $retry;
 	}
 
 	/**
-	 * Delete the fields whose schema file was removed since the last sync
+	 * Delete the templates and fields whose schema file was removed since the last sync
 	 *
-	 * Only a field that had a file when it was last synced on this installation is deleted, and
-	 * only with the `allowDelete` option. Without it they are reported and left alone. The field
-	 * is removed from the templates that use it first, and its values are deleted with it. A field
-	 * that a Repeater's schema file still lists is not deleted.
+	 * Only an item that had a file when it was last synced on this installation is deleted, and
+	 * only with the `allowDelete` option. Without it they are reported and left alone.
+	 *
+	 * A template is deleted only when no pages use it. A field is removed first from the
+	 * templates that have no schema file, and its values are deleted with it. A field that the
+	 * schema file of a template or of a Repeater still lists is not deleted.
 	 *
 	 * @param array $options As given to apply()
 	 * @return array Results
@@ -566,73 +742,85 @@ class SchemaFiles extends Wire implements CliModule {
 	 */
 	protected function applyDeletes(array $options) {
 
-		$api = $this->fields();
-		$fields = $this->wire()->fields;
 		$results = [];
-		$missing = [];
+		$groups = [ [], [], [] ];
 
 		foreach($this->getItems() as $item) {
 			if($item['status'] !== self::statusMissing) continue;
-			if(count($options['names']) && !in_array($item['name'], $options['names'], true)) continue;
-			// repeaters first, since they can contain the other fields
-			if(wireInstanceOf($item['field']->type, 'FieldtypeRepeater')) array_unshift($missing, $item); else $missing[] = $item;
+			if(!$this->named($options['names'], $item['kind'], $item['name'])) continue;
+			// templates first and then repeaters, since each can contain the fields that follow
+			if($item['kind'] === 'template') {
+				$groups[0][] = $item;
+			} else {
+				$groups[wireInstanceOf($item['item']->type, 'FieldtypeRepeater') ? 1 : 2][] = $item;
+			}
 		}
+
+		$missing = array_merge($groups[0], $groups[1], $groups[2]);
 
 		foreach($missing as $item) {
 
-			/** @var Field $field */
-			$field = $item['field'];
-			$result = [ 'name' => $item['name'], 'action' => self::statusMissing, 'note' => '' ];
-			$templates = [];
-			$owner = '';
+			$kind = $item['kind'];
+			$api = $this->api($kind);
+			$object = $item['item'];
+			$result = [ 'kind' => $kind, 'name' => $item['name'], 'action' => self::statusMissing, 'note' => '' ];
+			$note = '';
+			$blocked = '';
+			$key = "$kind:$item[uid]";
+			$unchanged = isset($options['unchanged'][$key])
+				? $options['unchanged'][$key]
+				: $this->same($api->export($object), (array) $this->state()->get($kind, $item['uid']), $kind);
 
-			foreach($field->getFieldgroups() as $fieldgroup) {
-				$repeater = $this->getFieldgroupOwner($fieldgroup);
-				if($repeater && $repeater->id !== $field->id) {
-					// in a dry run the repeater's file may already leave the field out, which apply would act on first
-					$listed = true;
-					foreach($options['dryRun'] ? $this->getFieldFilesByUid($api->uid($repeater)) : [] as $file) {
-						$fileData = $this->file()->read($file);
-						$listed = isset($fileData['repeaterFields']) && in_array($field->name, (array) $fileData['repeaterFields'], true);
-					}
-					if($listed) $owner = $repeater->name;
-				}
-				// the template a repeater generated is not one to name
-				if($repeater) continue;
-				foreach($fieldgroup->getTemplates() as $template) $templates[] = $template->name;
+			if($kind === 'template') {
+				/** @var Template $object */
+				$numPages = $this->wire()->templates->getNumPages($object);
+				if($numPages) $blocked = "not deleted because $numPages " . ($numPages === 1 ? 'page uses it' : 'pages use it');
+			} else {
+				/** @var Field $object */
+				list($removeFrom, $listedBy) = $this->getFieldUses($object, $options['dryRun']);
+				if($listedBy !== '') $blocked = "not deleted because $listedBy still contains it";
+				if(count($removeFrom)) $note = 'removed from ' . implode(', ', $removeFrom);
 			}
 
 			if(!$options['allowDelete']) {
-				$result['note'] = 'its schema file was removed, apply with allow-delete to delete the field and its values';
-			} else if($api->isSystem($field)) {
+				$result['note'] = $kind === 'template'
+					? 'its schema file was removed, apply with allow-delete to delete the template'
+					: 'its schema file was removed, apply with allow-delete to delete the field and its values';
+			} else if($api->isSystem($object)) {
 				$result['action'] = self::statusBlocked;
-				$result['note'] = 'a system field is not deleted';
-			} else if($owner !== '') {
+				$result['note'] = "a system $kind is not deleted";
+			} else if($blocked !== '') {
 				$result['action'] = self::statusBlocked;
-				$result['note'] = "not deleted because field \"$owner\" still contains it";
-			} else if(!$options['force'] && !$this->same($api->export($field), (array) $this->state()->get('field', $item['uid']))) {
+				$result['note'] = $blocked;
+			} else if(!$options['force'] && !$unchanged) {
 				$result['note'] = 'not deleted because the database changed since the last sync (apply with force)';
+			} else if($options['dryRun']) {
+				$result['action'] = 'would delete';
+				$result['note'] = $note === '' ? '' : "and be $note";
 			} else {
-				$note = count($templates) ? 'removed from ' . implode(', ', $templates) : '';
-				if($options['dryRun']) {
-					$result['action'] = 'would delete';
-					$result['note'] = $note === '' ? '' : "and be $note";
-				} else {
-					try {
-						foreach($field->getFieldgroups() as $fieldgroup) {
-							$fieldgroup->remove($field);
+				try {
+					if($kind === 'template') {
+						$this->wire()->templates->delete($object);
+					} else {
+						foreach($object->getFieldgroups() as $fieldgroup) {
+							$fieldgroup->remove($object);
 							$fieldgroup->save();
 						}
-						$fields->delete($field);
-						$this->state()->remove('field', $item['uid']);
-						$api->reset();
-						$result['action'] = 'deleted';
-						$result['note'] = $note;
-					} catch(\Exception $e) {
-						$result['action'] = self::statusBlocked;
-						$result['note'] = $e->getMessage();
+						$this->wire()->fields->delete($object);
 					}
+					$this->state()->remove($kind, $item['uid']);
+					$api->reset();
+					$result['action'] = 'deleted';
+					$result['note'] = $note;
+				} catch(\Exception $e) {
+					$result['action'] = self::statusBlocked;
+					$result['note'] = $e->getMessage();
 				}
+			}
+
+			if($result['action'] !== 'deleted' && $unchanged && !$options['dryRun']) {
+				// kept: what this run changed in it, such as the name of an item it refers to, is not drift
+				$this->state()->set($kind, $api->export($object));
 			}
 
 			$results[] = $result;
@@ -642,13 +830,57 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
+	 * Find what uses a field that is about to be deleted
+	 *
+	 * @param Field $field
+	 * @param bool $dryRun In a dry run, a file that already leaves the field out counts as not
+	 *   containing it, since apply would act on that file first
+	 * @return array `[ names of the templates with no schema file that use it, description of one
+	 *   template or field whose schema file contains it or blank if none ]`
+	 *
+	 */
+	protected function getFieldUses(Field $field, $dryRun) {
+		$removeFrom = [];
+		$listedBy = '';
+		foreach($field->getFieldgroups() as $fieldgroup) {
+			$repeater = $this->getFieldgroupOwner($fieldgroup);
+			if($repeater && $repeater->id === $field->id) continue;
+			$owners = [];
+			if($repeater) {
+				$owners[] = [ 'field', $repeater, 'repeaterFields' ];
+			} else {
+				foreach($fieldgroup->getTemplates() as $template) {
+					if($this->templates()->ownsFieldgroup($template)) $owners[] = [ 'template', $template, 'fields' ];
+				}
+			}
+			$tracked = false;
+			foreach($owners as $owner) {
+				list($kind, $object, $key) = $owner;
+				$files = $this->getFilesByUid($kind, $this->api($kind)->uid($object));
+				// a repeater with no file still contains the field, where a template with no file gives it up
+				$listed = $kind === 'field' || count($files) > 0;
+				if(count($files)) $tracked = true;
+				foreach($dryRun ? $files : [] as $file) {
+					$fileData = $this->file()->read($file);
+					$listed = isset($fileData[$key]) && in_array($field->name, (array) $fileData[$key], true);
+				}
+				if($listed) $listedBy = "$kind \"$object->name\"";
+			}
+			// the template a repeater generated is not one to name
+			if($repeater || $tracked) continue;
+			foreach($fieldgroup->getTemplates() as $template) $removeFrom[] = $template->name;
+		}
+		return [ $removeFrom, $listedBy ];
+	}
+
+	/**
 	 * Get the Repeater or FieldsetPage field that generated the given fieldgroup
 	 *
 	 * @param Fieldgroup $fieldgroup
 	 * @return Field|null
 	 *
 	 */
-	protected function getFieldgroupOwner(Fieldgroup $fieldgroup) {
+	public function getFieldgroupOwner(Fieldgroup $fieldgroup) {
 		foreach($this->wire()->fields->getAll() as $field) {
 			if(!wireInstanceOf($field->type, 'FieldtypeRepeater')) continue;
 			$template = $this->wire()->templates->get((int) $field->get('template_id'));
@@ -669,52 +901,55 @@ class SchemaFiles extends Wire implements CliModule {
 	protected function applyVerb($status, array $item, $past = false) {
 		if($status === self::statusNew) return $past ? 'created' : 'create';
 		if($status === self::statusAdopt) return $past ? 'adopted' : 'adopt';
-		if($item['field'] && $item['field']->name !== $item['fileData']['name']) return $past ? 'renamed' : 'rename';
+		if($item['item'] && $item['item']->name !== $item['fileData']['name']) return $past ? 'renamed' : 'rename';
 		return $past ? 'updated' : 'update';
 	}
 
 	/**
-	 * Write the schema file of one field from the database and record it as synced
+	 * Write the schema file of one field or template from the database and record it as synced
 	 *
-	 * Removes a file the same field has under another name, which is what a rename leaves.
+	 * Removes a file the same item has under another name, which is what a rename leaves.
 	 *
-	 * @param Field $field Field that has a uid
+	 * @param Field|Template $object Item that has a uid
 	 * @param string $note Populated with a note about what else was done
 	 * @return bool True if the file was written, false if it already had these contents
 	 * @throws WireException if the file cannot be written
 	 *
 	 */
-	protected function writeFieldFile(Field $field, &$note = '') {
-		$data = $this->fields()->export($field);
-		$file = $this->path('fields') . $field->name . '.php';
-		$written = $this->file()->write($file, $data, "Schema file for field \"$field->name\"");
-		foreach($this->getFieldFilesByUid($data['uid']) as $oldFile) {
+	protected function writeFile($object, &$note = '') {
+		$api = $this->api($object);
+		$kind = $api->kind();
+		$data = $api->export($object);
+		$file = $this->path($api->dir()) . $object->name . '.php';
+		$written = $this->file()->write($file, $data, "Schema file for $kind \"$object->name\"");
+		foreach($this->getFilesByUid($kind, $data['uid']) as $oldFile) {
 			if($oldFile === $file) continue;
 			$this->wire()->files->unlink($oldFile);
 			$note = 'removed ' . basename($oldFile);
 		}
-		$this->state()->set('field', $data);
+		$this->state()->set($kind, $data);
 		return $written;
 	}
 
 	/**
-	 * Get the field files that have the given uid
+	 * Get the files of one kind that have the given uid
 	 *
+	 * @param string $kind
 	 * @param string $uid
 	 * @return array Filenames
 	 *
 	 */
-	protected function getFieldFilesByUid($uid) {
+	protected function getFilesByUid($kind, $uid) {
 		$files = [];
 		if($uid === '') return $files;
-		foreach($this->readFieldFiles() as $file => $info) {
+		foreach($this->readFiles($kind) as $file => $info) {
 			if(isset($info['data']['uid']) && $info['data']['uid'] === $uid) $files[] = $file;
 		}
 		return $files;
 	}
 
 	/**
-	 * Add the hooks that keep schema files current as fields are saved, renamed and deleted
+	 * Add the hooks that keep schema files current as fields and templates are saved, renamed and deleted
 	 *
 	 * Does nothing if the `writeBack` setting is false.
 	 *
@@ -723,13 +958,14 @@ class SchemaFiles extends Wire implements CliModule {
 		if($this->getSetting('writeBack') === false || count($this->hookIds)) return;
 		$fields = $this->wire()->fields;
 		$templates = $this->wire()->templates;
-		$this->hookIds[] = [ $fields, $fields->addHookBefore('saveReady', $this, 'hookFieldSaveReady') ];
-		$this->hookIds[] = [ $fields, $fields->addHookAfter('saved', $this, 'hookFieldSaved') ];
-		$this->hookIds[] = [ $fields, $fields->addHookAfter('deleted', $this, 'hookFieldDeleted') ];
-		$this->hookIds[] = [ $fields, $fields->addHookAfter('saveFieldgroupContext', $this, 'hookFieldgroupSaved') ];
-		$this->hookIds[] = [ $fields, $fields->addHookAfter('renamed', $this, 'hookRenamed') ];
-		$this->hookIds[] = [ $templates, $templates->addHookAfter('renamed', $this, 'hookRenamed') ];
 		$fieldgroups = $this->wire()->fieldgroups;
+		foreach([ $fields, $templates ] as $items) {
+			$this->hookIds[] = [ $items, $items->addHookBefore('saveReady', $this, 'hookSaveReady') ];
+			$this->hookIds[] = [ $items, $items->addHookAfter('saved', $this, 'hookSaved') ];
+			$this->hookIds[] = [ $items, $items->addHookAfter('deleted', $this, 'hookDeleted') ];
+			$this->hookIds[] = [ $items, $items->addHookAfter('renamed', $this, 'hookRenamed') ];
+		}
+		$this->hookIds[] = [ $fields, $fields->addHookAfter('saveFieldgroupContext', $this, 'hookFieldgroupSaved') ];
 		$this->hookIds[] = [ $fieldgroups, $fieldgroups->addHookAfter('saved', $this, 'hookFieldgroupSaved') ];
 	}
 
@@ -743,58 +979,73 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Hook before Fields::saveReady: give the field a uid if it needs one
+	 * Can write-back keep a file for the given item?
+	 *
+	 * @param mixed $object
+	 * @return bool
+	 *
+	 */
+	protected function writesBack($object) {
+		if($object instanceof Field) {
+			if(!$object->type) return false;
+		} else if(!$object instanceof Template) {
+			return false;
+		}
+		$api = $this->api($object);
+		return $api->isListed($object) && $api->getUnsupportedReason($object) === '';
+	}
+
+	/**
+	 * Hook before Fields::saveReady and Templates::saveReady: give the item a uid if it needs one
 	 *
 	 * @param HookEvent $event
 	 *
 	 */
-	public function hookFieldSaveReady(HookEvent $event) {
+	public function hookSaveReady(HookEvent $event) {
 		if(self::$suspended) return;
-		$field = $event->arguments(0);
-		$api = $this->fields();
-		if(!$field instanceof Field || !$field->type || $api->isSystem($field)) return;
-		if($api->getUnsupportedReason($field) !== '') return;
+		$object = $event->arguments(0);
+		if(!$this->writesBack($object)) return;
+		$api = $this->api($object);
 		$api->reset();
-		$uid = $api->uid($field);
-		$owner = $api->getByUid($uid);
-		if($uid === '' || ($owner && $owner->id !== $field->id)) $field->set('uid', $api->newUid());
+		if($api->needsUid($object)) $object->set('uid', $api->newUid());
 	}
 
 	/**
-	 * Hook after Fields::saved: write the field's file
+	 * Hook after Fields::saved and Templates::saved: write the item's file
 	 *
 	 * @param HookEvent $event
 	 *
 	 */
-	public function hookFieldSaved(HookEvent $event) {
+	public function hookSaved(HookEvent $event) {
 		if(self::$suspended) return;
-		$field = $event->arguments(0);
-		if($field instanceof Field) $this->writeBack($field);
+		$object = $event->arguments(0);
+		if($object instanceof Field || $object instanceof Template) $this->writeBack($object);
 	}
 
 	/**
-	 * Hook after Fields::deleted: remove the field's file
+	 * Hook after Fields::deleted and Templates::deleted: remove the item's file
 	 *
-	 * Elsewhere the field then shows as missing, and apply deletes it when deletes are allowed.
+	 * Elsewhere the item then shows as missing, and apply deletes it when deletes are allowed.
 	 *
 	 * @param HookEvent $event
 	 *
 	 */
-	public function hookFieldDeleted(HookEvent $event) {
+	public function hookDeleted(HookEvent $event) {
 		if(self::$suspended) return;
-		$field = $event->arguments(0);
-		if(!$field instanceof Field) return;
-		$uid = $this->fields()->uid($field);
-		$this->fields()->reset();
+		$object = $event->arguments(0);
+		if(!$object instanceof Field && !$object instanceof Template) return;
+		$api = $this->api($object);
+		$uid = $api->uid($object);
+		$api->reset();
 		if($uid === '') return;
-		foreach($this->getFieldFilesByUid($uid) as $file) {
+		foreach($this->getFilesByUid($api->kind(), $uid) as $file) {
 			if(!$this->wire()->files->unlink($file)) $this->warning("Schema file " . basename($file) . " could not be removed");
 		}
-		$this->state()->remove('field', $uid);
+		$this->state()->remove($api->kind(), $uid);
 	}
 
 	/**
-	 * Hook after Templates::renamed and Fields::renamed: rewrite the field files that refer to the renamed item
+	 * Hook after Fields::renamed and Templates::renamed: rewrite the files that refer to the renamed item
 	 *
 	 * @param HookEvent $event
 	 *
@@ -805,22 +1056,22 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
-	 * Write the files of the fields that changed in the database since the last sync
+	 * Write the files of the items that changed in the database since the last sync
 	 *
-	 * For after a rename, which changes the files of the fields that refer to the renamed item.
+	 * For after a rename, which changes the files of the items that refer to the renamed one.
 	 *
 	 */
 	protected function writeBackDrift() {
 		foreach($this->getItems() as $item) {
-			if($item['status'] === self::statusDrift) $this->writeBack($item['field']);
+			if($item['status'] === self::statusDrift) $this->writeBack($item['item']);
 		}
 	}
 
 	/**
-	 * Hook after Fieldgroups::saved and Fields::saveFieldgroupContext: write the files of the fields that own the fieldgroup
+	 * Hook after Fieldgroups::saved and Fields::saveFieldgroupContext: write the file that holds the fieldgroup's fields
 	 *
-	 * A Repeater or FieldsetPage field keeps its fields and their contexts in the fieldgroup of
-	 * the template it generates, and both are part of the field's file.
+	 * That is the file of the template the fieldgroup belongs to, or of the Repeater or
+	 * FieldsetPage field that generated it.
 	 *
 	 * @param HookEvent $event
 	 *
@@ -831,47 +1082,59 @@ class SchemaFiles extends Wire implements CliModule {
 		if(!$fieldgroup instanceof Fieldgroup) $fieldgroup = $event->arguments(1);
 		if(!$fieldgroup instanceof Fieldgroup || !$fieldgroup->id) return;
 		$field = $this->getFieldgroupOwner($fieldgroup);
-		if($field) $this->writeBack($field);
+		if($field) {
+			$this->writeBack($field);
+			return;
+		}
+		foreach($fieldgroup->getTemplates() as $template) {
+			if($this->templates()->ownsFieldgroup($template)) $this->writeBack($template);
+		}
 	}
 
 	/**
-	 * Bring a field's schema file up to date after the field was saved
+	 * Bring the schema file of a field or template up to date after it was saved
 	 *
 	 * The file is left alone when it has changes that were not applied yet, since writing it
 	 * would discard them. If the file cannot be written a warning is shown, and status
-	 * reports the field as drift until it is exported.
+	 * reports the item as drift until it is exported.
 	 *
-	 * @param Field $field
+	 * @param Field|Template $object
 	 * @return bool True if the file is current afterwards
 	 *
 	 */
-	public function writeBack(Field $field) {
-		$api = $this->fields();
+	public function writeBack($object) {
+		if(!$this->writesBack($object)) return false;
+		$api = $this->api($object);
+		$kind = $api->kind();
 		$api->reset();
-		if($api->getUnsupportedReason($field) !== '') return false;
-		$uid = $api->uid($field);
+		$uid = $api->uid($object);
 		if($uid === '') return false;
-		$data = $api->export($field);
-		$base = $this->state()->get('field', $uid);
-		foreach($this->getFieldFilesByUid($uid) as $file) {
+		$data = $api->export($object);
+		$base = $this->state()->get($kind, $uid);
+		$current = $base !== null && $this->same($base, $data, $kind) && $base['name'] === $data['name'];
+		$files = $this->getFilesByUid($kind, $uid);
+		foreach($files as $file) {
 			try {
 				$fileData = $this->file()->read($file);
 			} catch(WireException $e) {
 				continue;
 			}
-			if($this->same($fileData, $data)) continue;
-			if($base === null || !$this->same($fileData, $base)) {
+			if($this->same($fileData, $data, $kind)) continue;
+			$current = false;
+			if($base === null || !$this->same($fileData, $base, $kind)) {
 				$this->warning(
 					"Schema file " . basename($file) . " has changes that were not applied, so it was not updated. " .
-					"Run 'schema diff $field->name' to compare."
+					"Run 'schema diff $object->name' to compare."
 				);
 				return false;
 			}
 		}
+		// nothing to do when the item was saved without a change to what its file holds
+		if($current && count($files) === 1) return true;
 		try {
-			$this->writeFieldFile($field);
+			$this->writeFile($object);
 		} catch(WireException $e) {
-			$this->warning("Field \"$field->name\" was saved, but its schema file was not: " . $e->getMessage());
+			$this->warning(ucfirst($kind) . " \"$object->name\" was saved, but its schema file was not: " . $e->getMessage());
 			return false;
 		}
 		return true;
@@ -885,25 +1148,27 @@ class SchemaFiles extends Wire implements CliModule {
 	 */
 	public function lint() {
 		$messages = [];
-		$uids = [];
-		$names = [];
-		foreach($this->readFieldFiles() as $file => $info) {
-			$base = basename($file);
-			if(isset($info['error'])) {
-				$messages[] = $info['error'];
-				continue;
+		foreach($this->kinds() as $kind => $api) {
+			$uids = [];
+			$names = [];
+			foreach($this->readFiles($kind) as $file => $info) {
+				$base = $api->dir() . '/' . basename($file);
+				if(isset($info['error'])) {
+					$messages[] = $api->dir() . '/' . $info['error'];
+					continue;
+				}
+				$data = $info['data'];
+				if("$data[name].php" !== basename($file)) $messages[] = "$base: file name does not match the name \"$data[name]\"";
+				if(empty($data['uid'])) {
+					$messages[] = "$base: no uid (apply will add one)";
+				} else if(isset($uids[$data['uid']])) {
+					$messages[] = "$base: same uid as " . $uids[$data['uid']];
+				} else {
+					$uids[$data['uid']] = $base;
+				}
+				if(isset($names[$data['name']])) $messages[] = "$base: same name as " . $names[$data['name']];
+				$names[$data['name']] = $base;
 			}
-			$data = $info['data'];
-			if("$data[name].php" !== $base) $messages[] = "$base: file name does not match the name \"$data[name]\"";
-			if(empty($data['uid'])) {
-				$messages[] = "$base: no uid (apply will add one)";
-			} else if(isset($uids[$data['uid']])) {
-				$messages[] = "$base: same uid as " . $uids[$data['uid']];
-			} else {
-				$uids[$data['uid']] = $base;
-			}
-			if(isset($names[$data['name']])) $messages[] = "$base: same name as " . $names[$data['name']];
-			$names[$data['name']] = $base;
 		}
 		return $messages;
 	}
@@ -944,20 +1209,20 @@ class SchemaFiles extends Wire implements CliModule {
 				$counts[$status] = isset($counts[$status]) ? $counts[$status] + 1 : 1;
 				if($status === self::statusSynced && !isset($flags['all'])) continue;
 				if(($status === self::statusUnmanaged || $status === self::statusUntracked) && !isset($flags['all'])) continue;
-				echo sprintf('%-10s', $status) . "field $item[name]" . ($item['note'] !== '' ? " ($item[note])" : '') . "\n";
+				echo sprintf('%-10s', $status) . "$item[kind] $item[name]" . ($item['note'] !== '' ? " ($item[note])" : '') . "\n";
 			}
 			$summary = [];
 			foreach($counts as $status => $count) $summary[] = "$count $status";
-			echo count($summary) ? implode(', ', $summary) : 'No fields';
+			echo count($summary) ? implode(', ', $summary) : 'Nothing found';
 
 		} else if($command === 'diff') {
 			$n = 0;
 			foreach($this->getItems() as $item) {
-				if(count($names) && !in_array($item['name'], $names, true)) continue;
+				if(!$this->named($names, $item['kind'], $item['name'])) continue;
 				if($item['fileData'] === null || $item['dbData'] === null) continue;
 				$diff = $this->getDiff($item);
 				if(!count($diff)) continue;
-				echo "field $item[name] [$item[status]]\n";
+				echo "$item[kind] $item[name] [$item[status]]\n";
 				foreach($diff as $d) {
 					echo "  $d[key]: database " . $this->cliValue($d['db']) . ', file ' . $this->cliValue($d['file']) . "\n";
 				}
@@ -974,7 +1239,7 @@ class SchemaFiles extends Wire implements CliModule {
 
 		} else if($command === 'export') {
 			if(!count($names) && !isset($flags['all'])) {
-				echo 'Specify field names to export, or --all';
+				echo 'Specify the names of fields and templates to export, or --all';
 				return;
 			}
 			$results = $this->export($names);
@@ -1002,7 +1267,7 @@ class SchemaFiles extends Wire implements CliModule {
 	protected function cliResults(array $results, $none) {
 		$lines = [];
 		foreach($results as $result) {
-			$lines[] = sprintf('%-14s', $result['action']) . "field $result[name]" . ($result['note'] !== '' ? " ($result[note])" : '');
+			$lines[] = sprintf('%-14s', $result['action']) . "$result[kind] $result[name]" . ($result['note'] !== '' ? " ($result[note])" : '');
 		}
 		echo count($lines) ? implode("\n", $lines) : $none;
 	}
@@ -1031,7 +1296,7 @@ class SchemaFiles extends Wire implements CliModule {
 			'status [--all] [--json]' => 'Show where each schema file stands against the database',
 			'diff [name…]' => 'Show the settings that differ between files and database',
 			'apply [--dry-run] [--force] [--allow-destructive] [--allow-delete] [name…]' => 'Make the database match the files',
-			'export --all | name…' => 'Write fields from the database to files',
+			'export --all | name…' => 'Write fields and templates from the database to files',
 			'lint' => 'Check the files for problems',
 		];
 	}

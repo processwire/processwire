@@ -28,7 +28,10 @@ class SchemaFilesFile extends Wire {
 	 * @var array
 	 *
 	 */
-	protected $firstKeys = [ 'uid', 'name', 'type', 'label', 'description', 'notes', 'flags' ];
+	protected $firstKeys = [
+		'uid', 'name', 'type', 'label', 'description', 'notes', 'flags', 'cache_time',
+		'fieldgroup', 'fields', 'repeaterFields', 'fieldContexts',
+	];
 
 	/**
 	 * Put the keys of a schema item in their canonical order

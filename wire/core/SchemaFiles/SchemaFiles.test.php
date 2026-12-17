@@ -37,6 +37,9 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testOptions();
 		$this->testRepeater();
 		$this->testDelete();
+		$this->testTemplates();
+		$this->testTemplateWriteBack();
+		$this->testTemplateDelete();
 	}
 
 	public function finish() {
@@ -48,6 +51,19 @@ class WireTest_SchemaFiles extends WireTest {
 	protected function cleanup() {
 		$fields = $this->wire()->fields;
 		$database = $this->wire()->database;
+		$templates = $this->wire()->templates;
+		$names = [];
+		foreach($templates as $template) {
+			if(strpos($template->name, $this->prefix) === 0) $names[] = $template->name;
+		}
+		foreach($names as $name) {
+			$template = $templates->get($name);
+			foreach($this->wire()->pages->find("template=$name, include=all") as $page) $page->delete(true);
+			$fieldgroup = $template->fieldgroup;
+			$templates->delete($template);
+			// a fieldgroup under another name stays behind when its last template goes
+			if($fieldgroup && $fieldgroup->name !== $name && !count($fieldgroup->getTemplates())) $this->wire()->fieldgroups->delete($fieldgroup);
+		}
 		$items = [];
 		foreach($fields->getAll() as $field) {
 			if(strpos($field->name, $this->prefix) !== 0) continue;
@@ -73,6 +89,10 @@ class WireTest_SchemaFiles extends WireTest {
 
 	protected function file($name) {
 		return $this->schema->path('fields') . "$this->prefix$name.php";
+	}
+
+	protected function tfile($name) {
+		return $this->schema->path('templates') . "$this->prefix$name.php";
 	}
 
 	protected function status($name) {
@@ -181,7 +201,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('export: lint finds no problems', [], $this->schema->lint());
 
 		$results = $this->schema->export([ $this->prefix . 'nope' ]);
-		$this->check('export: unknown name reported', 'skipped: no such field', $this->action($results, 'nope'));
+		$this->check('export: unknown name reported', 'skipped: no such field or template', $this->action($results, 'nope'));
 	}
 
 	/**
@@ -756,5 +776,419 @@ class WireTest_SchemaFiles extends WireTest {
 		$files->unlink($this->file('del_rp'));
 		$results = $this->schema->apply([ 'allowDelete' => true ]);
 		$this->check('delete: repeater deleted with its template', [ 'deleted', null, null ], [ $this->action($results, 'del_rp'), $fields->get("{$p}del_rp"), $this->wire()->templates->get($templateName) ]);
+	}
+
+	/**
+	 * Templates: settings, references, and the fields and contexts of the fieldgroup
+	 *
+	 */
+	protected function testTemplates() {
+
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$fieldgroups = $this->wire()->fieldgroups;
+		$file = $this->schema->file();
+		$api = $this->schema->templates();
+		$p = $this->prefix;
+		$names = function($name) use($templates) {
+			$template = $templates->get($name);
+			$names = [];
+			foreach($template ? $template->fieldgroup : [] as $f) $names[] = $f->name;
+			return $names;
+		};
+
+		// what is exported for existing templates
+		$home = $this->wire()->pages->get('/')->template;
+		$data = $api->export($home);
+		$this->check('template: export has uid, name and the fields in order', [ true, 'home', $names('home') ], [ strpos($data['uid'], 't.') === 0 || $data['uid'] === '', $data['name'], $data['fields'] ]);
+		$this->check('template: roles exported by name', true, isset($data['roles']) && in_array('guest', $data['roles'], true));
+		$this->check('template: local and default settings left out', [ false, false, false, false ], [ isset($data['modified']), isset($data['ns']), isset($data['compile']), isset($data['slashUrls']) ]);
+		$user = $templates->get('user');
+		$data = $api->export($user);
+		$this->check('template: system template has a uid from its name', [ 't.core.user', [ 'admin' ] ], [ $data['uid'], $data['parentTemplates'] ]);
+		$this->check('template: admin template is not managed', true, $api->getUnsupportedReason($templates->get('admin')) !== '');
+
+		// two new templates that refer to each other, a new field in both and a Page field that
+		// selects by one of them, which only works out if the templates are created first
+		$file->write($this->file('tp_text'), [ 'name' => "{$p}tp_text", 'type' => 'FieldtypeText', 'label' => 'Text' ]);
+		$file->write($this->file('tp_ref'), [ 'name' => "{$p}tp_ref", 'type' => 'FieldtypePage', 'label' => 'Ref', 'template_id' => "{$p}tp_b", 'inputfield' => 'InputfieldSelect', 'derefAsPage' => 0 ]);
+		$dataA = [
+			'name' => "{$p}tp_a", 'label' => 'Template A', 'label.zz' => 'unused',
+			'fields' => [ 'title', "{$p}tp_text", "{$p}tp_ref" ],
+			'fieldContexts' => [ "{$p}tp_text" => [ 'columnWidth' => 50, 'label' => 'Text in A' ] ],
+			'childTemplates' => [ "{$p}tp_b" ],
+			'useRoles' => 1, 'roles' => [ 'guest' ],
+			'sortfield' => "-{$p}tp_text",
+			'noChildren' => 0, 'tags' => 'schema',
+		];
+		unset($dataA['label.zz']);
+		$dataB = [
+			'name' => "{$p}tp_b", 'label' => 'Template B',
+			'fields' => [ "{$p}tp_text", 'title' ],
+			'parentTemplates' => [ "{$p}tp_a" ],
+			'noChildren' => 1,
+		];
+		$file->write($this->tfile('tp_a'), $dataA);
+		$file->write($this->tfile('tp_b'), $dataB);
+
+		$this->check('template: file with no item is new', SchemaFiles::statusNew, $this->status('tp_a'));
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('template: dry run accepts what the same run creates', [ 'would create', 'would create', 'would create' ], [ $this->action($results, 'tp_a'), $this->action($results, 'tp_b'), $this->action($results, 'tp_ref') ]);
+		$this->check('template: dry run creates nothing', null, $templates->get("{$p}tp_a"));
+
+		$results = $this->schema->apply();
+		$this->check('template: created along with what they refer to', [ 'created', 'created', 'created', 'created' ], [ $this->action($results, 'tp_a'), $this->action($results, 'tp_b'), $this->action($results, 'tp_ref'), $this->action($results, 'tp_text') ]);
+		$a = $templates->get("{$p}tp_a");
+		$b = $templates->get("{$p}tp_b");
+		$text = $fields->get("{$p}tp_text");
+		$this->check('template: fields in file order', [ [ 'title', "{$p}tp_text", "{$p}tp_ref" ], [ "{$p}tp_text", 'title' ] ], [ $names("{$p}tp_a"), $names("{$p}tp_b") ]);
+		$this->check('template: fieldgroup has the name of the template', "{$p}tp_a", $a->fieldgroup->name);
+		$this->check('template: context applied', [ 'columnWidth' => 50, 'label' => 'Text in A' ], $a->fieldgroup->getFieldContextArray($text->id));
+		$this->check('template: references stored as IDs', [ [ $b->id ], [ $a->id ], "-$text->id" ], [ $a->childTemplates, $b->parentTemplates, (string) $templates->getFresh($a->id)->getTableData()['data']['sortfield'] ]);
+		$this->check('template: settings applied', [ 'Template A', 1, 'schema', 1 ], [ $a->label, (int) $a->useRoles, $a->tags, (int) $b->noChildren ]);
+		$this->check('template: roles applied', true, $a->hasRole('guest'));
+		$this->check('template: Page field selects by the new template', $b->id, (int) $fields->get("{$p}tp_ref")->get('template_id'));
+		$this->check('template: uid written to the file', true, strpos((string) ($file->read($this->tfile('tp_a'))['uid'] ?? ''), 't.') === 0);
+		$this->check('template: synced after create', [ SchemaFiles::statusSynced, SchemaFiles::statusSynced ], [ $this->status('tp_a'), $this->status('tp_b') ]);
+		$this->check('template: nothing left to apply', [], $this->schema->apply());
+
+		// order, a changed context, a removed context and a removed setting
+		$dataA = $file->read($this->tfile('tp_a'));
+		$dataA['fields'] = [ "{$p}tp_ref", 'title', "{$p}tp_text" ];
+		$dataA['fieldContexts'] = [ 'title' => [ 'label' => 'Headline' ] ];
+		unset($dataA['tags']);
+		$dataA['label'] = 'Template A2';
+		$file->write($this->tfile('tp_a'), $dataA);
+		$this->check('template: edited file is pending', SchemaFiles::statusPending, $this->status('tp_a'));
+		$results = $this->schema->apply();
+		$a = $templates->get("{$p}tp_a");
+		$this->check('template: updated', 'updated', $this->action($results, 'tp_a'));
+		$this->check('template: fields reordered', [ "{$p}tp_ref", 'title', "{$p}tp_text" ], $names("{$p}tp_a"));
+		$this->check('template: contexts replaced', [ [ 'label' => 'Headline' ], [] ], [ $a->fieldgroup->getFieldContextArray($fields->get('title')->id), $a->fieldgroup->getFieldContextArray($text->id) ]);
+		$this->check('template: setting removed from the file goes back to its default', [ '', 'Template A2' ], [ $a->tags, $a->label ]);
+		$this->check('template: synced after update', SchemaFiles::statusSynced, $this->status('tp_a'));
+
+		// a hand-written file that spells out defaults and has contexts in another order is the same
+		$hand = $dataA;
+		$hand['slashUrls'] = 1;
+		$hand['noParents'] = 0;
+		$hand['fieldgroup'] = "{$p}tp_a";
+		$hand['fieldContexts'] = [ 'title' => [ 'label' => 'Headline' ] ];
+		$file->write($this->tfile('tp_a'), $hand);
+		$this->check('template: defaults spelled out are not a change', SchemaFiles::statusSynced, $this->status('tp_a'));
+		$file->write($this->tfile('tp_a'), $dataA);
+
+		// removing a field that has values
+		$parent = $this->getTestPage();
+		$page = $this->wire()->pages->newPage([ 'template' => $a, 'parent' => $parent, 'name' => "{$p}tp-page", 'title' => 'Schema page' ]);
+		$page->set("{$p}tp_text", 'a value');
+		$page->save();
+		$dataA['fields'] = [ 'title', "{$p}tp_ref" ];
+		$file->write($this->tfile('tp_a'), $dataA);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('template: dry run refuses to remove a field that has values', true, strpos($this->action($results, 'tp_a'), "blocked: would remove field \"{$p}tp_text\"") === 0);
+		$results = $this->schema->apply();
+		$this->check('template: removal refused without the option', [ true, true ], [ strpos($this->action($results, 'tp_a'), 'blocked: would remove field') === 0, $a->fieldgroup->hasField($text) ]);
+		$results = $this->schema->apply([ 'allowDestructive' => true ]);
+		$this->check('template: removed with the option, order as in the file', [ 'updated', [ 'title', "{$p}tp_ref" ] ], [ $this->action($results, 'tp_a'), $names("{$p}tp_a") ]);
+		$this->check('template: a field with no values is removed without the option', true, (function() use($file, $dataA, $p, $names) {
+			$dataA['fields'] = [ 'title' ];
+			$file->write($this->tfile('tp_a'), $dataA);
+			$this->schema->apply();
+			return $names("{$p}tp_a") === [ 'title' ];
+		})());
+
+		// invalid data changes nothing
+		$bad = $dataA;
+		$bad['fields'] = [ 'title', "{$p}nope" ];
+		$file->write($this->tfile('tp_a'), $bad);
+		$results = $this->schema->apply();
+		$this->check('template: unknown field blocks', "blocked: fields: field \"{$p}nope\" not found", $this->action($results, 'tp_a'));
+		$bad = $dataA;
+		$bad['fields'] = [ 'title' ];
+		$bad['parentTemplates'] = [ "{$p}nope" ];
+		$bad['label'] = 'Not applied';
+		$file->write($this->tfile('tp_a'), $bad);
+		$results = $this->schema->apply();
+		$this->check('template: unknown template reference blocks, nothing saved', [ true, 'Template A2' ], [ strpos($this->action($results, 'tp_a'), 'blocked: unresolved: parentTemplates') === 0, $templates->get("{$p}tp_a")->label ]);
+		$dataA['fields'] = [ 'title' ];
+		$file->write($this->tfile('tp_a'), $dataA);
+		$this->check('template: synced again', SchemaFiles::statusSynced, $this->status('tp_a'));
+
+		// rename: the file under the new name with the same uid
+		$dataB = $file->read($this->tfile('tp_b'));
+		$dataB['name'] = "{$p}tp_b2";
+		$dataB['fields'][] = "{$p}tp_ref2"; // a field renamed in the same run, which itself refers to this template by its new name
+		$this->wire()->files->unlink($this->tfile('tp_b'));
+		$file->write($this->tfile('tp_b2'), $dataB);
+		$dataA['childTemplates'] = [ "{$p}tp_b2" ];
+		$file->write($this->tfile('tp_a'), $dataA);
+		$refData = $file->read($this->file('tp_ref'));
+		$refData['template_id'] = "{$p}tp_b2";
+		$refData['name'] = "{$p}tp_ref2";
+		$this->wire()->files->unlink($this->file('tp_ref'));
+		$file->write($this->file('tp_ref2'), $refData);
+		$results = $this->schema->apply([ 'dryRun' => true ]);
+		$this->check('template: dry run of renames that refer to each other', [ true, true ], [ strpos($this->action($results, 'tp_b2'), 'would rename') === 0, strpos($this->action($results, 'tp_ref2'), 'would rename') === 0 ]);
+		$results = $this->schema->apply();
+		$this->check('template: field renamed in the same run and added to the template', [ true, [ "{$p}tp_text", 'title', "{$p}tp_ref2" ] ], [ strpos($this->action($results, 'tp_ref2'), 'renamed') === 0, $names("{$p}tp_b2") ]);
+		$this->check('template: renamed, with its fieldgroup', [ true, null, "{$p}tp_b2" ], [ strpos($this->action($results, 'tp_b2'), 'renamed') === 0, $templates->get("{$p}tp_b"), $templates->get("{$p}tp_b2")->fieldgroup->name ]);
+		$this->check('template: files that refer to the renamed template are in sync', [ SchemaFiles::statusSynced, SchemaFiles::statusSynced, SchemaFiles::statusSynced ], [ $this->status('tp_a'), $this->status('tp_b2'), $this->status('tp_ref2') ]);
+		$this->check('template: nothing left after the rename', [], $this->schema->apply());
+
+		// a field renamed in a template that lists it, with another change to that template: the
+		// field's new name in the database is apply's own doing, and not a conflict
+		$textData = $file->read($this->file('tp_text'));
+		$textData['name'] = "{$p}tp_text2";
+		$this->wire()->files->unlink($this->file('tp_text'));
+		$file->write($this->file('tp_text2'), $textData);
+		$dataB = $file->read($this->tfile('tp_b2'));
+		$dataB['fields'] = [ 'title', "{$p}tp_text2", "{$p}tp_ref2" ];
+		$dataB['label'] = 'Template B2';
+		$file->write($this->tfile('tp_b2'), $dataB);
+		$dataA['sortfield'] = "-{$p}tp_text2";
+		$file->write($this->tfile('tp_a'), $dataA);
+		$results = $this->schema->apply();
+		$this->check('template: a template that sorts by the renamed field is in sync', [ '', SchemaFiles::statusSynced ], [ $this->action($results, 'tp_a'), $this->status('tp_a') ]);
+		$this->check('template: renamed field and changed template in one run', [ true, 'updated', [ 'title', "{$p}tp_text2", "{$p}tp_ref2" ] ], [ strpos($this->action($results, 'tp_text2'), 'renamed') === 0, $this->action($results, 'tp_b2'), $names("{$p}tp_b2") ]);
+		$this->check('template: nothing left after that', [], $this->schema->apply());
+		$dataB['label'] = 'Template B3';
+		$file->write($this->tfile('tp_b2'), $dataB);
+		$this->check('template: a later edit is pending, not a conflict', SchemaFiles::statusPending, $this->status('tp_b2'));
+		$this->schema->apply();
+
+		// a run that renames a field and cannot apply the template that lists it leaves the
+		// template pending for the next run, not in conflict
+		$tb = $templates->get("{$p}tp_b2");
+		$pageB = $this->wire()->pages->newPage([ 'template' => $tb, 'parent' => $parent, 'name' => "{$p}tp-page-b", 'title' => 'Schema page B' ]);
+		$pageB->set("{$p}tp_text2", 'a value');
+		$pageB->save();
+		$textData['name'] = "{$p}tp_text3";
+		$this->wire()->files->unlink($this->file('tp_text2'));
+		$file->write($this->file('tp_text3'), $textData);
+		$dataA['sortfield'] = "-{$p}tp_text3";
+		$file->write($this->tfile('tp_a'), $dataA);
+		$dataB['fields'] = [ 'title', "{$p}tp_ref2" ];
+		$file->write($this->tfile('tp_b2'), $dataB);
+		$results = $this->schema->apply();
+		$this->check('template: field renamed while the template that drops it is refused', [ true, true ], [ strpos($this->action($results, 'tp_text3'), 'renamed') === 0, strpos($this->action($results, 'tp_b2'), 'blocked: would remove field') === 0 ]);
+		$this->check('template: which is then pending and not a conflict', SchemaFiles::statusPending, $this->status('tp_b2'));
+		$results = $this->schema->apply([ 'allowDestructive' => true ]);
+		$this->check('template: and applied by the next run', [ 'updated', [ 'title', "{$p}tp_ref2" ] ], [ $this->action($results, 'tp_b2'), $names("{$p}tp_b2") ]);
+		$pageB->delete();
+		$textData['name'] = "{$p}tp_text2";
+		$this->wire()->files->unlink($this->file('tp_text3'));
+		$file->write($this->file('tp_text2'), $textData);
+		$dataA['sortfield'] = "-{$p}tp_text2";
+		$file->write($this->tfile('tp_a'), $dataA);
+		$this->schema->apply();
+		$this->check('template: nothing left after renaming back', [], $this->schema->apply());
+
+		// a template that uses the fieldgroup of another
+		$file->write($this->tfile('tp_c'), [ 'name' => "{$p}tp_c", 'fieldgroup' => "{$p}tp_a", 'label' => 'Shares A' ]);
+		$results = $this->schema->apply();
+		$c = $templates->get("{$p}tp_c");
+		$this->check('template: created on the fieldgroup of another', [ 'created', "{$p}tp_a", null ], [ $this->action($results, 'tp_c'), $c ? $c->fieldgroup->name : '', $fieldgroups->get("{$p}tp_c") ]);
+		$data = $file->read($this->tfile('tp_c'));
+		$this->check('template: its file names the fieldgroup and has no fields', [ "{$p}tp_a", false ], [ $data['fieldgroup'] ?? '', isset($data['fields']) ]);
+		$this->check('template: owner of a shared fieldgroup', [ true, false ], [ $api->ownsFieldgroup($templates->get("{$p}tp_a")), $api->ownsFieldgroup($c) ]);
+		$this->check('template: synced with a shared fieldgroup', SchemaFiles::statusSynced, $this->status('tp_c'));
+
+		// adopted by name
+		$t = $templates->new("{$p}tp_d");
+		$t->label = 'D';
+		$templates->save($t);
+		$file->write($this->tfile('tp_d'), [ 'uid' => 't.testadopt1234', 'name' => "{$p}tp_d", 'label' => 'D', 'fields' => [] ]);
+		$this->check('template: same name and settings is adopt', SchemaFiles::statusAdopt, $this->status('tp_d'));
+		$results = $this->schema->apply();
+		$this->check('template: adopted with the uid of the file', [ 'adopted: matched by name', 't.testadopt1234' ], [ $this->action($results, 'tp_d'), $api->uid($templates->get("{$p}tp_d")) ]);
+
+		// references that have a form of their own, there and back
+		$d = $templates->get("{$p}tp_d");
+		$guest = $this->wire()->roles->get('guest');
+		$edit = $this->wire()->permissions->get('page-edit');
+		$loginPage = $this->wire()->pages->get($this->wire()->config->loginPageID);
+		$d->useRoles = 1;
+		$d->setRoles([ $guest->id ], 'view');
+		$d->set('rolesPermissions', [ $guest->id => [ "-$edit->id" ] ]);
+		$d->redirectLogin = $loginPage->id;
+		$d->sortfield = 'title';
+		$d->cache_time = 60;
+		$d->cacheExpire = Template::cacheExpireSpecific;
+		$d->cacheExpirePages = [ 1 ];
+		$d->urlSegments = [ 'a', 'b' ];
+		$d->slashUrls = 0;
+		$templates->save($d);
+		$this->check('template: change in the database is drift', SchemaFiles::statusDrift, $this->status('tp_d'));
+		$this->schema->export([ "template:{$p}tp_d" ]);
+		$data = $file->read($this->tfile('tp_d'));
+		$this->check(
+			'template: references exported in portable form',
+			[ [ 'guest' ], [ 'guest' => [ '-page-edit' ] ], [ 'page' => $loginPage->path ], 'title', 60, [ '/' ], [ 'a', 'b' ], 0 ],
+			[ $data['roles'] ?? null, $data['rolesPermissions'] ?? null, $data['redirectLogin'] ?? null, $data['sortfield'] ?? null, $data['cache_time'] ?? null, $data['cacheExpirePages'] ?? null, $data['urlSegments'] ?? null, $data['slashUrls'] ?? null ]
+		);
+		$before = $templates->getFresh($d->id)->getTableData();
+		$d->set('rolesPermissions', []);
+		$d->redirectLogin = 0;
+		$d->sortfield = '';
+		$d->cache_time = 0;
+		$d->cacheExpirePages = [];
+		$d->urlSegments = 0;
+		$d->slashUrls = 1;
+		$templates->save($d);
+		$results = $this->schema->apply([ 'force' => true ]);
+		$after = $templates->getFresh($d->id)->getTableData();
+		unset($before['data']['modified'], $after['data']['modified']);
+		ksort($before['data']);
+		ksort($after['data']);
+		$this->check('template: updated by the round trip', 'updated', $this->action($results, 'tp_d'));
+		$this->check('template: applying the file stores what was there before', json_encode($before), json_encode($after));
+		$this->check('template: synced after the round trip', SchemaFiles::statusSynced, $this->status('tp_d'));
+
+		// system templates
+		$file->write($this->tfile('tp_sys'), [ 'uid' => 't.core.nope', 'name' => "{$p}tp_sys", 'fields' => [ 'title' ] ]);
+		$results = $this->schema->apply();
+		$this->check('template: system template is not created', 'blocked: system templates are not created by apply', $this->action($results, 'tp_sys'));
+		$this->wire()->files->unlink($this->tfile('tp_sys'));
+
+		// export, and what lint says
+		$results = $this->schema->export([ "template:{$p}tp_d", "{$p}tp_text2" ]);
+		$kinds = [];
+		foreach($results as $result) $kinds[] = "$result[kind] $result[name]";
+		$this->check('template: export by name takes both kinds', [ "field {$p}tp_text2", "template {$p}tp_d" ], $kinds);
+		$this->check('template: lint finds nothing', [], $this->schema->lint());
+	}
+
+	/**
+	 * Templates: files kept current as templates and their fieldgroups are saved
+	 *
+	 */
+	protected function testTemplateWriteBack() {
+
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$file = $this->schema->file();
+		$p = $this->prefix;
+
+		$this->schema->addHooks();
+
+		$t = $templates->new("{$p}tw");
+		$t->label = 'Written back';
+		$templates->save($t);
+		$data = is_file($this->tfile('tw')) ? $file->read($this->tfile('tw')) : [];
+		$this->check('template write-back: new template gets a uid and a file', [ true, 'Written back', [] ], [ strpos((string) ($data['uid'] ?? ''), 't.') === 0, $data['label'] ?? '', $data['fields'] ?? null ]);
+		$this->check('template write-back: synced', SchemaFiles::statusSynced, $this->status('tw'));
+
+		$t->noChildren = 1;
+		$templates->save($t);
+		$data = $file->read($this->tfile('tw'));
+		$this->check('template write-back: saved setting is in the file', 1, $data['noChildren'] ?? 0);
+
+		$title = $fields->get('title');
+		$t->fieldgroup->add($title);
+		$t->fieldgroup->save();
+		$data = $file->read($this->tfile('tw'));
+		$this->check('template write-back: field added to the fieldgroup is in the file', [ 'title' ], $data['fields']);
+
+		$t->fieldgroup->setFieldContextArray($title->id, [ 'label' => 'In context', 'columnWidth' => 40 ]);
+		$t->fieldgroup->saveContext();
+		$data = $file->read($this->tfile('tw'));
+		$this->check('template write-back: context is in the file', [ 'title' => [ 'columnWidth' => 40, 'label' => 'In context' ] ], $data['fieldContexts'] ?? []);
+		$this->check('template write-back: still synced', SchemaFiles::statusSynced, $this->status('tw'));
+
+		// a field rename changes the files of the templates that list the field
+		$field = $fields->newField('FieldtypeText', "{$p}tw_f", 'F');
+		$fields->save($field);
+		$t->fieldgroup->add($field);
+		$t->fieldgroup->save();
+		$field->name = "{$p}tw_g";
+		$fields->save($field);
+		$data = $file->read($this->tfile('tw'));
+		$this->check('template write-back: renamed field is renamed in the template file', [ 'title', "{$p}tw_g" ], $data['fields']);
+
+		// a file with changes that were not applied is left alone
+		$data['label'] = 'Edited in the file';
+		$file->write($this->tfile('tw'), $data);
+		$t->tags = 'x';
+		$templates->save($t);
+		$data = $file->read($this->tfile('tw'));
+		$this->check('template write-back: file with its own changes is left alone', [ 'Edited in the file', SchemaFiles::statusConflict ], [ $data['label'], $this->status('tw') ]);
+		$this->wire()->notices->removeAll();
+		$this->schema->export([ "{$p}tw" ]);
+
+		// rename and delete
+		$templates->rename($t, "{$p}tw2");
+		$this->check('template write-back: rename moves the file', [ false, true ], [ is_file($this->tfile('tw')), is_file($this->tfile('tw2')) ]);
+		$this->check('template write-back: synced after rename', SchemaFiles::statusSynced, $this->status('tw2'));
+		$t->fieldgroup->remove($field);
+		$t->fieldgroup->save();
+		$templates->delete($t);
+		$this->check('template write-back: delete removes the file and the state', [ false, '' ], [ is_file($this->tfile('tw2')), $this->status('tw2') ]);
+
+		// the template a repeater generates gets no file
+		if($this->wire()->modules->isInstalled('FieldtypeRepeater')) {
+			$rp = $fields->newField('FieldtypeRepeater', "{$p}tw_rp", 'Repeater');
+			$fields->save($rp);
+			$name = $rp->type->getRepeaterTemplate($rp)->name;
+			$this->check('template write-back: no file for the template of a repeater', [ false, '' ], [ is_file($this->schema->path('templates') . "$name.php"), $this->status(substr($name, strlen($p))) ]);
+			$listed = false;
+			foreach($this->schema->getItems('template') as $item) {
+				if($item['name'] === $name) $listed = true;
+			}
+			$this->check('template write-back: the template of a repeater is not listed', false, $listed);
+		}
+
+		$this->schema->removeHooks();
+	}
+
+	/**
+	 * Templates: deletes, and field deletes when a template file lists the field
+	 *
+	 */
+	protected function testTemplateDelete() {
+
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$file = $this->schema->file();
+		$files = $this->wire()->files;
+		$p = $this->prefix;
+
+		$file->write($this->file('td_f'), [ 'name' => "{$p}td_f", 'type' => 'FieldtypeText', 'label' => 'F' ]);
+		$file->write($this->tfile('td_a'), [ 'name' => "{$p}td_a", 'fields' => [ 'title', "{$p}td_f" ] ]);
+		$file->write($this->tfile('td_b'), [ 'name' => "{$p}td_b", 'fields' => [ 'title' ] ]);
+		$this->schema->apply();
+
+		// a field that a template file still lists
+		$files->unlink($this->file('td_f'));
+		$results = $this->schema->apply([ 'allowDelete' => true, 'dryRun' => true ]);
+		$this->check('template delete: dry run keeps a field that a template file lists', "blocked: not deleted because template \"{$p}td_a\" still contains it", $this->action($results, 'td_f'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('template delete: field that a template file lists is kept', [ true, true ], [ strpos($this->action($results, 'td_f'), 'blocked: not deleted because template') === 0, $fields->get("{$p}td_f") instanceof Field ]);
+		$data = $file->read($this->tfile('td_a'));
+		$data['fields'] = [ 'title' ];
+		$file->write($this->tfile('td_a'), $data);
+		$results = $this->schema->apply([ 'allowDelete' => true, 'dryRun' => true ]);
+		$this->check('template delete: dry run sees that the template file lets go of the field', 'would delete', $this->action($results, 'td_f'));
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('template delete: field deleted once the template lets go of it', [ 'deleted', null ], [ $this->action($results, 'td_f'), $fields->get("{$p}td_f") ]);
+
+		// a template in use
+		$page = $this->wire()->pages->newPage([ 'template' => "{$p}td_a", 'parent' => $this->getTestPage(), 'name' => "{$p}td-page", 'title' => 'Schema page' ]);
+		$page->save();
+		$files->unlink($this->tfile('td_a'));
+		$files->unlink($this->tfile('td_b'));
+		$this->check('template delete: removed file shows as missing', SchemaFiles::statusMissing, $this->status('td_a'));
+		$results = $this->schema->apply();
+		$this->check('template delete: reported and left alone without the option', [ true, true ], [ strpos($this->action($results, 'td_b'), 'missing: its schema file was removed') === 0, $templates->get("{$p}td_b") instanceof Template ]);
+		$results = $this->schema->apply([ 'allowDelete' => true, 'dryRun' => true ]);
+		$this->check('template delete: dry run', [ 'blocked: not deleted because 1 page uses it', 'would delete' ], [ $this->action($results, 'td_a'), $this->action($results, 'td_b') ]);
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('template delete: template in use is kept', [ 'blocked: not deleted because 1 page uses it', true ], [ $this->action($results, 'td_a'), $templates->get("{$p}td_a") instanceof Template ]);
+		$this->check('template delete: unused template deleted with its fieldgroup', [ 'deleted', null, null ], [ $this->action($results, 'td_b'), $templates->get("{$p}td_b"), $this->wire()->fieldgroups->get("{$p}td_b") ]);
+		$page->delete();
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('template delete: deleted once no page uses it', [ 'deleted', null, '' ], [ $this->action($results, 'td_a'), $templates->get("{$p}td_a"), $this->status('td_a') ]);
+		$results = $this->schema->apply([ 'allowDelete' => true ]);
+		$this->check('template delete: system and untracked templates are never candidates', [ '', true ], [ $this->action($results, 'tp_d'), $templates->get('user') instanceof Template ]);
 	}
 }

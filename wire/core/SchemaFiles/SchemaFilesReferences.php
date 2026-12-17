@@ -20,6 +20,39 @@
 class SchemaFilesReferences extends Wire {
 
 	/**
+	 * Names that items are about to be renamed to: `[ kind => [ new name => ID of the item ] ]`
+	 *
+	 * @var array
+	 *
+	 */
+	protected $aliases = [];
+
+	/**
+	 * Set the names that fields and templates are about to be renamed to
+	 *
+	 * While apply runs, a file may refer to an item by the name it gets from a rename that
+	 * was not made yet. Such a name finds the item under its present name.
+	 *
+	 * @param array $aliases `[ 'field' => [ new name => ID ], 'template' => [ new name => ID ] ]`, or empty for none
+	 *
+	 */
+	public function setAliases(array $aliases) {
+		$this->aliases = $aliases;
+	}
+
+	/**
+	 * Get the ID of the field or template that a schema file refers to by the given name
+	 *
+	 * @param string $kind 'field' or 'template'
+	 * @param string $name
+	 * @return int 0 if not found
+	 *
+	 */
+	public function getId($kind, $name) {
+		return $this->nameToId($kind, (string) $name);
+	}
+
+	/**
 	 * Convert the values named in $map from IDs to portable form
 	 *
 	 * An ID that matches nothing is left as it is.
@@ -46,16 +79,20 @@ class SchemaFilesReferences extends Wire {
 	 * @param array $data Data from a schema file
 	 * @param array $map Kind of reference indexed by key
 	 * @param array $unresolved Populated with a description of each reference that could not be found
+	 * @param array $pending Names that are about to exist and so are not reported, indexed by kind of reference
 	 * @return array
 	 *
 	 */
-	public function toStored(array $data, array $map, array &$unresolved) {
+	public function toStored(array $data, array $map, array &$unresolved, array $pending = []) {
 		$data = $this->languageKeys($data, false, $unresolved);
 		foreach($map as $key => $kind) {
 			if(!array_key_exists($key, $data)) continue;
 			$missing = [];
 			$data[$key] = $this->convert($kind, $data[$key], false, $missing);
-			foreach($missing as $value) $unresolved[] = "$key: $kind \"$value\" not found";
+			foreach($missing as $value) {
+				if(isset($pending[$kind]) && in_array($value, $pending[$kind], true)) continue;
+				$unresolved[] = "$key: $kind \"$value\" not found";
+			}
 		}
 		return $data;
 	}
@@ -125,6 +162,7 @@ class SchemaFilesReferences extends Wire {
 	 *
 	 */
 	protected function nameToId($kind, $name) {
+		if(isset($this->aliases[$kind][$name])) return (int) $this->aliases[$kind][$name];
 		if($kind === 'template') {
 			$item = $this->wire()->templates->get($name);
 			return $item ? (int) $item->id : 0;
@@ -138,7 +176,8 @@ class SchemaFilesReferences extends Wire {
 			if(strpos($name, '/') !== 0) return 0;
 			$languages = $this->wire()->languages;
 			if($languages) $languages->setDefault();
-			$id = (int) $this->wire()->pages->get($name)->id;
+			// by path rather than by selector, which depends on the PagePaths index when that module is installed
+			$id = (int) $this->wire()->pages->getByPath($name, [ 'useHistory' => false ])->id;
 			if($languages) $languages->unsetDefault();
 			return $id;
 		}
