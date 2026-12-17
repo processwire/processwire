@@ -88,6 +88,14 @@ class SchemaFiles extends Wire implements CliModule {
 	protected static $suspended = 0;
 
 	/**
+	 * The one instance whose write-back hooks act, or null when those of every instance do
+	 *
+	 * @var SchemaFiles|null
+	 *
+	 */
+	protected static $hooksOnly = null;
+
+	/**
 	 * The write-back hooks added by this instance, each `[ object hooked, hook ID ]`
 	 *
 	 * @var array
@@ -863,7 +871,9 @@ class SchemaFiles extends Wire implements CliModule {
 				if(count($files)) $tracked = true;
 				foreach($dryRun ? $files : [] as $file) {
 					$fileData = $this->file()->read($file);
-					$listed = isset($fileData[$key]) && in_array($field->name, (array) $fileData[$key], true);
+					$listed = $kind === 'field'
+						? $this->listsField($fileData, $field->name)
+						: isset($fileData[$key]) && in_array($field->name, (array) $fileData[$key], true);
 				}
 				if($listed) $listedBy = "$kind \"$object->name\"";
 			}
@@ -872,6 +882,28 @@ class SchemaFiles extends Wire implements CliModule {
 			foreach($fieldgroup->getTemplates() as $template) $removeFrom[] = $template->name;
 		}
 		return [ $removeFrom, $listedBy ];
+	}
+
+	/**
+	 * Does the schema data of a field list the named field among fields of its own?
+	 *
+	 * Those are in a list under a key named "fields" or ending in "Fields", at any depth: the
+	 * `repeaterFields` of a Repeater, the `customFields` of a File field, or the `fields` of
+	 * each type of a field that has types.
+	 *
+	 * @param array $data
+	 * @param string $name
+	 * @return bool
+	 *
+	 */
+	protected function listsField(array $data, $name) {
+		foreach($data as $key => $value) {
+			if(!is_array($value)) continue;
+			$isList = is_string($key) && ($key === 'fields' || substr($key, -6) === 'Fields');
+			if($isList && in_array($name, $value, true)) return true;
+			if(!$isList && $this->listsField($value, $name)) return true;
+		}
+		return false;
 	}
 
 	/**
@@ -1008,6 +1040,31 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
+	 * Limit write-back to the hooks of the given instance, or lift that limit with null
+	 *
+	 * For the tests, which work in a schema directory of their own. Without this the hooks an
+	 * installation added when it started would write to that directory as well.
+	 *
+	 * #pw-internal
+	 *
+	 * @param SchemaFiles|null $schemaFiles
+	 *
+	 */
+	public static function hooksOnly($schemaFiles = null) {
+		self::$hooksOnly = $schemaFiles instanceof SchemaFiles ? $schemaFiles : null;
+	}
+
+	/**
+	 * Are the write-back hooks of this instance to do nothing at present?
+	 *
+	 * @return bool
+	 *
+	 */
+	protected function hooksOff() {
+		return self::$suspended > 0 || (self::$hooksOnly !== null && self::$hooksOnly !== $this);
+	}
+
+	/**
 	 * Remove the hooks added by addHooks()
 	 *
 	 */
@@ -1040,7 +1097,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function hookSaveReady(HookEvent $event) {
-		if(self::$suspended) return;
+		if($this->hooksOff()) return;
 		$object = $event->arguments(0);
 		if(!$this->writesBack($object)) return;
 		$api = $this->api($object);
@@ -1055,7 +1112,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function hookSaved(HookEvent $event) {
-		if(self::$suspended) return;
+		if($this->hooksOff()) return;
 		$object = $event->arguments(0);
 		if($object instanceof Template) {
 			// the template a field generated, or the one for its custom fields, is in that field's file
@@ -1074,7 +1131,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function hookDeleted(HookEvent $event) {
-		if(self::$suspended) return;
+		if($this->hooksOff()) return;
 		$object = $event->arguments(0);
 		if(!$object instanceof Field && !$object instanceof Template) return;
 		if($object instanceof Template) {
@@ -1102,7 +1159,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function hookRenamed(HookEvent $event) {
-		if(self::$suspended) return;
+		if($this->hooksOff()) return;
 		$this->writeBackDrift();
 	}
 
@@ -1128,7 +1185,7 @@ class SchemaFiles extends Wire implements CliModule {
 	 *
 	 */
 	public function hookFieldgroupSaved(HookEvent $event) {
-		if(self::$suspended) return;
+		if($this->hooksOff()) return;
 		$fieldgroup = $event->arguments(0);
 		if(!$fieldgroup instanceof Fieldgroup) $fieldgroup = $event->arguments(1);
 		if(!$fieldgroup instanceof Fieldgroup || !$fieldgroup->id) return;

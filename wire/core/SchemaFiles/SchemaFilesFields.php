@@ -455,6 +455,9 @@ class SchemaFilesFields extends SchemaFilesItems {
 		$data = $this->storedData($field);
 		unset($data['uid']);
 		foreach($this->getLocalKeys($field) as $key) unset($data[$key]);
+		$schemaData = $this->getTypeSchemaData($field);
+		// what the Fieldtype speaks for is left out by its stored name, before language settings get their portable names
+		foreach(is_array($schemaData) ? array_keys($schemaData) : [] as $key) unset($data[$key]);
 		$references = $this->schemaFiles->references();
 		$data = $references->toPortable($data, $this->getReferences($field));
 		$head = [
@@ -465,7 +468,6 @@ class SchemaFilesFields extends SchemaFilesItems {
 			'flags' => (int) $field->flags & ~$this->runtimeFlags,
 		];
 		foreach($head as $key => $value) unset($data[$key]);
-		$schemaData = $this->getTypeSchemaData($field);
 		if(is_array($schemaData)) {
 			// a null value is for a key the Fieldtype applies itself but has nothing to put in the file for
 			foreach($schemaData as $key => $value) {
@@ -564,7 +566,8 @@ class SchemaFilesFields extends SchemaFilesItems {
 		}
 
 		// settings the Fieldtype applies itself are left as they are here
-		$keep = array_merge($this->getLocalKeys($field), [ 'uid' ], $schemaData === null ? [] : array_keys($schemaData));
+		$typeData = $this->getTypeSchemaData($field);
+		$keep = array_merge($this->getLocalKeys($field), [ 'uid' ], is_array($typeData) ? array_keys($typeData) : []);
 		foreach(array_keys($this->storedData($field)) as $key) {
 			if(!array_key_exists($key, $new) && !in_array($key, $keep, true)) $field->remove($key);
 		}

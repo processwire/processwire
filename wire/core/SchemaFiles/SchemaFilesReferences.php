@@ -25,7 +25,7 @@ class SchemaFilesReferences extends Wire {
 	 * @var array
 	 *
 	 */
-	protected $aliases = [];
+	protected static $aliases = [];
 
 	/**
 	 * Set the names that fields and templates are about to be renamed to
@@ -37,7 +37,7 @@ class SchemaFilesReferences extends Wire {
 	 *
 	 */
 	public function setAliases(array $aliases) {
-		$this->aliases = $aliases;
+		self::$aliases = $aliases;
 	}
 
 	/**
@@ -162,7 +162,7 @@ class SchemaFilesReferences extends Wire {
 	 *
 	 */
 	protected function nameToId($kind, $name) {
-		if(isset($this->aliases[$kind][$name])) return (int) $this->aliases[$kind][$name];
+		if(isset(self::$aliases[$kind][$name])) return (int) self::$aliases[$kind][$name];
 		if($kind === 'template') {
 			$item = $this->wire()->templates->get($name);
 			return $item ? (int) $item->id : 0;

@@ -3,8 +3,10 @@
 /**
  * Tests for SchemaFiles (work in progress feature)
  *
- * Uses a temporary schema directory under /site/assets/cache/, never /site/schema/. The
- * schema_state table is dropped afterwards if this test was what created it.
+ * Uses a temporary schema directory under /site/assets/cache/, never /site/schema/, and a state
+ * table of its own, never the schema_state table. An installation that uses schema files has
+ * state there, and with that state every one of its fields and templates would look to these
+ * tests like an item whose file was removed, which the delete tests would then delete.
  *
  */
 class WireTest_SchemaFiles extends WireTest {
@@ -12,7 +14,7 @@ class WireTest_SchemaFiles extends WireTest {
 	protected $prefix = WireTests::fieldPrefix . 'schema_';
 	protected $path = '';
 	protected $configBefore = null;
-	protected $hadStateTable = false;
+	protected $stateTable = 'schema_state_wire_test';
 
 	/** @var SchemaFiles */
 	protected $schema;
@@ -21,9 +23,9 @@ class WireTest_SchemaFiles extends WireTest {
 		$config = $this->wire()->config;
 		$this->path = $config->paths->cache . 'WireTestSchemaFiles/';
 		$this->configBefore = $config->schemaFiles;
-		$this->hadStateTable = $this->wire()->database->tableExists(SchemaFilesState::table);
-		$config->schemaFiles = [ 'path' => $this->path ];
+		$config->schemaFiles = [ 'path' => $this->path, 'stateTable' => $this->stateTable ];
 		$this->schema = $this->wire(new SchemaFiles());
+		SchemaFiles::hooksOnly($this->schema);
 		$this->cleanup();
 	}
 
@@ -45,6 +47,7 @@ class WireTest_SchemaFiles extends WireTest {
 
 	public function finish() {
 		$this->schema->removeHooks();
+		SchemaFiles::hooksOnly(null);
 		$this->cleanup();
 		$this->wire()->config->schemaFiles = $this->configBefore;
 	}
@@ -80,13 +83,7 @@ class WireTest_SchemaFiles extends WireTest {
 			$fields->delete($field);
 		}
 		if(is_dir($this->path)) $this->wire()->files->rmdir($this->path, true);
-		if($database->tableExists(SchemaFilesState::table)) {
-			if($this->hadStateTable) {
-				$database->exec('DELETE FROM `' . SchemaFilesState::table . "` WHERE name LIKE '" . $this->prefix . "%'");
-			} else {
-				$database->exec('DROP TABLE `' . SchemaFilesState::table . '`');
-			}
-		}
+		if($database->tableExists($this->stateTable)) $database->exec("DROP TABLE `$this->stateTable`");
 	}
 
 	protected function file($name) {

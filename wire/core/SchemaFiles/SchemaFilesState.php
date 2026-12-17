@@ -36,6 +36,12 @@ class SchemaFilesState extends Wire {
 	protected $exists = null;
 
 	/**
+	 * @var string Name of the table that $exists is for
+	 *
+	 */
+	protected $existsTable = '';
+
+	/**
 	 * Construct
 	 *
 	 * @param SchemaFiles $schemaFiles
@@ -48,13 +54,32 @@ class SchemaFilesState extends Wire {
 	}
 
 	/**
+	 * Get the name of the state table
+	 *
+	 * The `stateTable` setting of `$config->schemaFiles` names another table. The tests use that,
+	 * so that what they apply and delete is never taken from the state of the installation itself.
+	 *
+	 * @return string
+	 *
+	 */
+	public function table() {
+		$table = $this->schemaFiles->getSetting('stateTable');
+		if(!is_string($table) || !preg_match('/^[_a-zA-Z0-9]+$/', $table)) $table = self::table;
+		return $table;
+	}
+
+	/**
 	 * Does the state table exist?
 	 *
 	 * @return bool
 	 *
 	 */
 	protected function exists() {
-		if($this->exists === null) $this->exists = $this->wire()->database->tableExists(self::table);
+		$table = $this->table();
+		if($this->exists === null || $this->existsTable !== $table) {
+			$this->exists = $this->wire()->database->tableExists($table);
+			$this->existsTable = $table;
+		}
 		return $this->exists;
 	}
 
@@ -69,7 +94,7 @@ class SchemaFilesState extends Wire {
 		$engine = $database->escapeStr($config->dbEngine ? $config->dbEngine : 'InnoDB');
 		$charset = $database->escapeStr($config->dbCharset ? $config->dbCharset : 'utf8mb4');
 		$database->exec(
-			"CREATE TABLE IF NOT EXISTS `" . self::table . "` (" .
+			"CREATE TABLE IF NOT EXISTS `" . $this->table() . "` (" .
 				"`kind` VARCHAR(16) NOT NULL, " .
 				"`uid` VARCHAR(64) NOT NULL, " .
 				"`name` VARCHAR(128) NOT NULL, " .
@@ -91,7 +116,7 @@ class SchemaFilesState extends Wire {
 	 */
 	public function get($kind, $uid) {
 		if(!$this->exists() || $uid === '') return null;
-		$query = $this->wire()->database->prepare('SELECT data FROM `' . self::table . '` WHERE kind=:kind AND uid=:uid');
+		$query = $this->wire()->database->prepare('SELECT data FROM `' . $this->table() . '` WHERE kind=:kind AND uid=:uid');
 		$query->bindValue(':kind', $kind);
 		$query->bindValue(':uid', $uid);
 		$query->execute();
@@ -114,7 +139,7 @@ class SchemaFilesState extends Wire {
 	 */
 	public function getNames($kind) {
 		if(!$this->exists()) return [];
-		$query = $this->wire()->database->prepare('SELECT uid, name FROM `' . self::table . '` WHERE kind=:kind ORDER BY name');
+		$query = $this->wire()->database->prepare('SELECT uid, name FROM `' . $this->table() . '` WHERE kind=:kind ORDER BY name');
 		$query->bindValue(':kind', $kind);
 		$query->execute();
 		$names = [];
@@ -134,7 +159,7 @@ class SchemaFilesState extends Wire {
 		if(empty($data['uid'])) return;
 		$this->create();
 		$this->remove($kind, $data['uid']);
-		$sql = 'INSERT INTO `' . self::table . '` (kind, uid, name, data, synced) VALUES(:kind, :uid, :name, :data, :synced)';
+		$sql = 'INSERT INTO `' . $this->table() . '` (kind, uid, name, data, synced) VALUES(:kind, :uid, :name, :data, :synced)';
 		$query = $this->wire()->database->prepare($sql);
 		$query->bindValue(':kind', $kind);
 		$query->bindValue(':uid', $data['uid']);
@@ -153,7 +178,7 @@ class SchemaFilesState extends Wire {
 	 */
 	public function remove($kind, $uid) {
 		if(!$this->exists()) return;
-		$query = $this->wire()->database->prepare('DELETE FROM `' . self::table . '` WHERE kind=:kind AND uid=:uid');
+		$query = $this->wire()->database->prepare('DELETE FROM `' . $this->table() . '` WHERE kind=:kind AND uid=:uid');
 		$query->bindValue(':kind', $kind);
 		$query->bindValue(':uid', $uid);
 		$query->execute();
