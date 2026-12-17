@@ -552,6 +552,12 @@ class Fields extends WireSaveableItems {
 		} else if($prevName) {
 			unset($this->namesToIds[$prevName]);
 			$this->namesToIds[$item->name] = $item->id;
+			// a loaded template has its sortfield by name, which would be lost at its next save
+			foreach($this->wire()->templates as $template) {
+				$sortfield = (string) $template->get('sortfield');
+				if(ltrim($sortfield, '-') !== $prevName) continue;
+				$template->setQuietly('sortfield', (strpos($sortfield, '-') === 0 ? '-' : '') . $item->name);
+			}
 		}
 
 		return true;

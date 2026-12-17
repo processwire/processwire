@@ -91,12 +91,22 @@ class WireTest_Fields extends WireTest {
 		$unsaved->name = $renamedName;
 		$fields->save($unsaved);
 		$this->check('save() renames field', true, $fields->get($renamedName) instanceof Field);
+		$sortTemplate = $this->wire()->templates->get('home');
+		$sortBefore = $sortTemplate->sortfield;
+		$sortTemplate->setQuietly('sortfield', "-$renamedName");
+		$unsaved->name = $unsavedName;
+		$fields->save($unsaved);
+		$sortData = $sortTemplate->getTableData();
+		$this->check('rename keeps the field as sortfield of a loaded template', [ "-$unsavedName", "-$unsaved->id" ], [ $sortTemplate->sortfield, (string) $sortData['data']['sortfield'] ]);
+		$sortTemplate->setQuietly('sortfield', $sortBefore);
+		$unsaved->name = $renamedName;
+		$fields->save($unsaved);
 		$unsaved->name = $unsavedName;
 		$fields->save($unsaved);
 		$unsaved->label = 'Updated Unsaved Test Field';
 		$fields->save($unsaved);
 		$fields->removeHook($hookId);
-		$this->check('renamed() hook called once per rename', [ "$unsavedName>$renamedName", "$renamedName>$unsavedName" ], $renames);
+		$this->check('renamed() hook called once per rename', [ "$unsavedName>$renamedName", "$renamedName>$unsavedName", "$unsavedName>$renamedName", "$renamedName>$unsavedName" ], $renames);
 
 		$arrayName = $this->name('array');
 		$arrayField = $fields->new(array(
