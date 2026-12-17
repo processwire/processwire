@@ -44,6 +44,63 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testTemplateWriteBack();
 		$this->testTemplateDelete();
 		$this->testLock();
+		$this->testNames();
+	}
+
+	/**
+	 * Names that select what a command is for
+	 *
+	 */
+	protected function testNames() {
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$name = $this->prefix . 'names';
+
+		// a field and a template of the same name
+		$field = $fields->newField('FieldtypeText', $name, 'Names');
+		$fields->save($field);
+		$template = $templates->add($name);
+		$kinds = function(array $results) use($name) {
+			$kinds = [];
+			foreach($results as $result) {
+				if($result['name'] === $name && $result['action'] !== 'skipped') $kinds[] = $result['kind'];
+			}
+			sort($kinds);
+			return implode(',', $kinds);
+		};
+		$skipped = function(array $results) {
+			$out = [];
+			foreach($results as $result) {
+				if($result['action'] === 'skipped') $out[] = "$result[kind] $result[name]: $result[note]";
+			}
+			return $out;
+		};
+
+		$this->check('names: a name is the field and the template', 'field,template', $kinds($this->schema->export([ $name ])));
+		$this->check('names: field:name is only the field', 'field', $kinds($this->schema->export([ "field:$name" ])));
+		$this->check('names: template:name is only the template', 'template', $kinds($this->schema->export([ "template:$name" ])));
+		$results = $this->schema->export([ 'templates' ]);
+		$other = 0;
+		foreach($results as $result) if($result['kind'] !== 'template') $other++;
+		$this->check('names: "templates" is all templates and nothing else', [ 'template', 0, [] ], [ $kinds($results), $other, $skipped($results) ]);
+		$this->check('names: unknown names are reported by export', [ 'name nosuch: no such field or template', 'template nosuch: no such template' ], $skipped($this->schema->export([ 'nosuch', 'template:nosuch' ])));
+
+		$file = $this->schema->file();
+		foreach([ 'fields' => 'field', 'templates' => 'template' ] as $dir => $kind) {
+			$path = $this->schema->path($dir) . "$name.php";
+			$data = $file->read($path);
+			$data['label'] = 'Names changed';
+			$file->write($path, $data);
+		}
+		$dry = [ 'dryRun' => true ];
+		$this->check('names: apply by name', 'field,template', $kinds($this->schema->apply($dry + [ 'names' => [ $name ] ])));
+		$this->check('names: apply one kind of a name', 'template', $kinds($this->schema->apply($dry + [ 'names' => [ "template:$name" ] ])));
+		$this->check('names: apply all fields', 'field', $kinds($this->schema->apply($dry + [ 'names' => [ 'fields' ] ])));
+		$this->check('names: apply all templates and one field', 'field,template', $kinds($this->schema->apply($dry + [ 'names' => [ 'templates', "field:$name" ] ])));
+		$results = $this->schema->apply($dry + [ 'names' => [ 'nosuch', "field:$name" ] ]);
+		$this->check('names: unknown names are reported by apply', [ 'field', [ 'name nosuch: no such field or template' ] ], [ $kinds($results), $skipped($results) ]);
+		$results = $this->schema->apply([ 'names' => [ 'nosuch' ] ]);
+		$this->check('names: and nothing else is applied', [ 1, 'Names' ], [ count($results), $fields->get($name)->label ]);
 	}
 
 	/**

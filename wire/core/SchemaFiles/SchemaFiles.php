@@ -289,14 +289,60 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Was the given item asked for by name?
 	 *
-	 * @param array $names Names as given to export() or apply(), each optionally as "field:name" or "template:name"
+	 * A name selects the field and the template of that name, "field:name" or "template:name"
+	 * only that one, and the words "fields" and "templates" all of that kind. An item that is
+	 * itself named "fields" or "templates" has to be given as "field:fields", for example.
+	 *
+	 * @param array $names Names as given to export() or apply()
 	 * @param string $kind
 	 * @param string $name
 	 * @return bool True also when no names were given
 	 *
 	 */
 	protected function named(array $names, $kind, $name) {
-		return !count($names) || in_array($name, $names, true) || in_array("$kind:$name", $names, true);
+		if(!count($names)) return true;
+		if(in_array("$kind:$name", $names, true) || in_array($kind . 's', $names, true)) return true;
+		return $name !== 'fields' && $name !== 'templates' && in_array($name, $names, true);
+	}
+
+	/**
+	 * Was the given item asked for by its own name, and not only as one of all fields or templates?
+	 *
+	 * @param array $names
+	 * @param string $kind
+	 * @param string $name
+	 * @return bool
+	 *
+	 */
+	protected function namedItem(array $names, $kind, $name) {
+		return count($names) && $this->named(array_diff($names, [ 'fields', 'templates' ]) ?: [ ':' ], $kind, $name);
+	}
+
+	/**
+	 * Get a result for each of the given names that is not the name of any of the given items
+	 *
+	 * @param array $names Names as given to export() or apply()
+	 * @param array $items Items that each have a 'kind' and 'name', or null for those of getItems()
+	 * @return array Results with the action 'skipped'
+	 *
+	 */
+	protected function unknownNames(array $names, $items = null) {
+		$results = [];
+		$names = array_diff($names, [ 'fields', 'templates' ]);
+		if(!count($names)) return $results;
+		$known = [];
+		foreach($items === null ? $this->getItems() : $items as $item) {
+			if($item['name'] !== 'fields' && $item['name'] !== 'templates') $known[$item['name']] = true;
+			$known["$item[kind]:$item[name]"] = true;
+		}
+		foreach($names as $name) {
+			if(isset($known[$name])) continue;
+			$kind = '';
+			if(strpos($name, 'template:') === 0 || strpos($name, 'field:') === 0) list($kind, $name) = explode(':', $name, 2);
+			$note = $kind === '' ? 'no such field or template' : "no such $kind";
+			$results[] = [ 'kind' => $kind === '' ? 'name' : $kind, 'name' => $name, 'action' => 'skipped', 'note' => $note ];
+		}
+		return $results;
 	}
 
 	/**
@@ -505,7 +551,8 @@ class SchemaFiles extends Wire implements CliModule {
 	 * Assigns a uid to each exported item that has none.
 	 *
 	 * @param array $names Names of the fields and templates to export, or empty for all that can be managed.
-	 *   A name can be given as "field:name" or "template:name" where both kinds have one.
+	 *   A name can be given as "field:name" or "template:name" where both kinds have one, and
+	 *   "fields" or "templates" is all of that kind.
 	 * @return array Results, each `[ 'kind' => string, 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
@@ -518,11 +565,10 @@ class SchemaFiles extends Wire implements CliModule {
 				$api->reset();
 				foreach($api->getAll() as $object) {
 					if(!$this->named($names, $kind, $object->name)) continue;
-					$found[$object->name] = true;
-					$found["$kind:$object->name"] = true;
+					$found[] = [ 'kind' => $kind, 'name' => $object->name ];
 					$reason = $api->isListed($object) ? $api->getUnsupportedReason($object) : 'it belongs to the schema file of the field that generated it';
 					if($reason !== '') {
-						if(count($names)) $results[] = [ 'kind' => $kind, 'name' => $object->name, 'action' => 'skipped', 'note' => $reason ];
+						if($this->namedItem($names, $kind, $object->name)) $results[] = [ 'kind' => $kind, 'name' => $object->name, 'action' => 'skipped', 'note' => $reason ];
 						continue;
 					}
 					$api->assignUid($object);
@@ -534,12 +580,7 @@ class SchemaFiles extends Wire implements CliModule {
 		} finally {
 			self::$suspended--;
 		}
-		foreach($names as $name) {
-			if(isset($found[$name])) continue;
-			$kind = strpos($name, 'template:') === 0 ? 'template' : 'field';
-			$note = strpos($name, ':') ? "no such $kind" : 'no such field or template';
-			$results[] = [ 'kind' => $kind, 'name' => $name, 'action' => 'skipped', 'note' => $note ];
-		}
+		foreach($this->unknownNames($names, $found) as $result) $results[] = $result;
 		return $results;
 	}
 
@@ -557,7 +598,8 @@ class SchemaFiles extends Wire implements CliModule {
 	 * A dry run changes nothing, so it does not take the lock.
 	 *
 	 * @param array $options
-	 *  - `names` (array): Only apply the files for these field and template names (default=[] for all)
+	 *  - `names` (array): Only apply the files for these field and template names (default=[] for all).
+	 *     A name can be given as "field:name" or "template:name", and "fields" or "templates" is all of that kind.
 	 *  - `dryRun` (bool): Report what would be done without doing it (default=false)
 	 *  - `force` (bool): Also apply files where the database has changed since the last sync (default=false)
 	 *  - `allowDestructive` (bool): Allow changes that remove page data, such as deleting an option
@@ -574,7 +616,7 @@ class SchemaFiles extends Wire implements CliModule {
 			'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false, 'allowDelete' => false, 'wait' => 0,
 		], $options);
 
-		if($options['dryRun']) return $this->applyLocked($options);
+		if($options['dryRun']) return array_merge($this->applyLocked($options), $this->unknownNames($options['names']));
 
 		if(!$this->lock((int) $options['wait'])) {
 			$time = (int) @filemtime($this->lockFile());
@@ -584,7 +626,7 @@ class SchemaFiles extends Wire implements CliModule {
 		}
 
 		try {
-			return $this->applyLocked($options);
+			return array_merge($this->applyLocked($options), $this->unknownNames($options['names']));
 		} finally {
 			$this->unlock();
 		}
@@ -1449,6 +1491,10 @@ class SchemaFiles extends Wire implements CliModule {
 
 		if($command === 'status') {
 			$items = $this->getItems();
+			$unknown = $this->unknownNames($names, $items);
+			foreach($items as $key => $item) {
+				if(!$this->named($names, $item['kind'], $item['name'])) unset($items[$key]);
+			}
 			if(isset($flags['json'])) {
 				$out = [];
 				foreach($items as $item) {
@@ -1461,17 +1507,24 @@ class SchemaFiles extends Wire implements CliModule {
 			foreach($items as $item) {
 				$status = $item['status'];
 				$counts[$status] = isset($counts[$status]) ? $counts[$status] + 1 : 1;
-				if($status === self::statusSynced && !isset($flags['all'])) continue;
-				if(($status === self::statusUnmanaged || $status === self::statusUntracked) && !isset($flags['all'])) continue;
+				// an item asked for by name is always shown
+				$quiet = $status === self::statusSynced || $status === self::statusUnmanaged || $status === self::statusUntracked;
+				if($quiet && !isset($flags['all']) && !$this->namedItem($names, $item['kind'], $item['name'])) continue;
 				echo sprintf('%-10s', $status) . "$item[kind] $item[name]" . ($item['note'] !== '' ? " ($item[note])" : '') . "\n";
 			}
 			$summary = [];
 			foreach($counts as $status => $count) $summary[] = "$count $status";
+			foreach($unknown as $result) echo sprintf('%-10s', $result['action']) . "$result[kind] $result[name] ($result[note])\n";
 			echo count($summary) ? implode(', ', $summary) : 'Nothing found';
 
 		} else if($command === 'diff') {
 			$n = 0;
-			foreach($this->getItems() as $item) {
+			$items = $this->getItems();
+			foreach($this->unknownNames($names, $items) as $result) {
+				echo "$result[action] $result[kind] $result[name] ($result[note])\n";
+				$n++;
+			}
+			foreach($items as $item) {
 				if(!$this->named($names, $item['kind'], $item['name'])) continue;
 				if($item['fileData'] === null || $item['dbData'] === null) continue;
 				$diff = $this->getDiff($item);
@@ -1548,11 +1601,24 @@ class SchemaFiles extends Wire implements CliModule {
 	 */
 	public function getCliCommands() {
 		return [
-			'status [--all] [--json]' => 'Show where each schema file stands against the database',
+			'status [--all] [--json] [name…]' => 'Show where each schema file stands against the database',
 			'diff [name…]' => 'Show the settings that differ between files and database',
-			'apply [--dry-run] [--force] [--allow-destructive] [--allow-delete] [--wait[=seconds]] [name…]' => 'Make the database match the files',
+			'apply [options] [name…]' => 'Make the database match the files',
 			'export --all | name…' => 'Write fields and templates from the database to files',
 			'lint' => 'Check the files for problems',
+			':note' => [
+				'Names: without any, a command is for all fields and templates',
+				'       NAME is the field and the template of that name',
+				'       field:NAME or template:NAME is only that one',
+				'       fields or templates is all of that kind',
+				'',
+				'Apply options: --dry-run, --force, --allow-destructive, --allow-delete, --wait[=SECONDS]',
+				'               --dry-run reports what would be done without doing it',
+				'               --force also applies files where the database changed since the last sync',
+				'               --allow-destructive allows changes that remove page data',
+				'               --allow-delete deletes the fields and templates whose file was removed',
+				'               --wait waits for another apply to finish, 30 seconds unless given',
+			],
 		];
 	}
 }

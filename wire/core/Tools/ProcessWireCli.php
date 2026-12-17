@@ -336,7 +336,7 @@ class ProcessWireCli extends Wire {
 					}
 						
 					$items[$cmd] = $label;
-					$len = strlen($cmd);
+					$len = $this->strlen($cmd);
 					if($len > $max) $max = $len+2;
 				}
 				
@@ -367,7 +367,7 @@ class ProcessWireCli extends Wire {
 				$header = "$moduleName";
 			}
 			if($cliName) {
-				$sep = str_repeat('=', strlen($header)); // line under title header
+				$sep = str_repeat('=', $this->strlen($header)); // line under title header
 				$newline = "\n  ";
 				$out .= "$newline$header$newline$sep";
 			} else {
@@ -382,7 +382,7 @@ class ProcessWireCli extends Wire {
 				$out .= $newline . str_replace("\n", $newline, $commands);
 			} else {
 				foreach($commands as $line => $label) {
-					if($label) $line .= str_repeat(' ', $max - strlen($line)) . $label;
+					if($label) $line .= str_repeat(' ', max(1, $max - $this->strlen($line))) . $label;
 					$out .= "$newline$line";
 				}
 			}
@@ -438,7 +438,15 @@ class ProcessWireCli extends Wire {
 	public function getArgs() {
 		return $this->args;
 	}
-	
+
+	/**
+	 * Get the length of a string in characters, so that columns line up when it has multibyte characters
+	 *
+	 * @param string $str
+	 * @return int
+	 *
+	 */
+	protected function strlen($str) {
+		return function_exists('mb_strlen') ? mb_strlen($str, 'UTF-8') : strlen($str);
+	}
 }
-
-
