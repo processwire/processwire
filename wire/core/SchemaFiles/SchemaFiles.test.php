@@ -43,6 +43,54 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testTemplates();
 		$this->testTemplateWriteBack();
 		$this->testTemplateDelete();
+		$this->testLock();
+	}
+
+	/**
+	 * Only one apply at a time
+	 *
+	 */
+	protected function testLock() {
+		$fields = $this->wire()->fields;
+		$name = $this->prefix . 'lock';
+		$path = $this->schema->path('fields') . "$name.php";
+		$this->schema->file()->write($path, [ 'name' => $name, 'type' => 'FieldtypeText', 'label' => 'Lock' ]);
+		$lockFile = $this->schema->lockFile();
+
+		// stand in for another process: a lock on a handle of its own shuts out even this process
+		$fp = fopen($lockFile, 'c');
+		$this->check('lock: test holds the lock', true, flock($fp, LOCK_EX | LOCK_NB));
+
+		$results = $this->schema->apply();
+		$this->check('lock: apply does nothing while another holds the lock', [ 1, 'locked', null ], [
+			count($results), $results[0]['action'], $fields->get($name),
+		]);
+		$this->check('lock: dry run needs no lock', 'would create', $this->action($this->schema->apply([ 'dryRun' => true ]), 'lock'));
+		$start = microtime(true);
+		$results = $this->schema->apply([ 'wait' => 1 ]);
+		$this->check('lock: waits as long as asked, then gives up', [ 'locked', true ], [ $results[0]['action'], microtime(true) - $start >= 1 ]);
+
+		flock($fp, LOCK_UN);
+		$this->check('lock: applies once the lock is free', 'created', $this->action($this->schema->apply(), 'lock'));
+		$this->check('lock: released after apply', true, flock($fp, LOCK_EX | LOCK_NB));
+		flock($fp, LOCK_UN);
+
+		// an apply that fails part way releases it as well
+		$this->schema->file()->write($path, [ 'name' => $name, 'type' => 'FieldtypeText', 'label' => 'Lock 2' ]);
+		$hook = $this->wire()->addHookBefore('Fields::save', function() { throw new \RuntimeException('stop'); });
+		$result = $this->action($this->schema->apply(), 'lock');
+		$this->wire()->removeHook($hook);
+		$this->check('lock: a save that fails is reported', 'blocked: stop', $result);
+		$this->check('lock: released after an apply that failed', true, flock($fp, LOCK_EX | LOCK_NB));
+		flock($fp, LOCK_UN);
+		fclose($fp);
+		$label = function() use($name) {
+			$query = $this->wire()->database->prepare('SELECT label FROM fields WHERE name=:name');
+			$query->execute([ ':name' => $name ]);
+			return $query->fetchColumn();
+		};
+		$this->check('lock: and is not taken for applied', 'Lock', $label());
+		$this->check('lock: applies afterwards', [ 'updated', 'Lock 2', [] ], [ $this->action($this->schema->apply(), 'lock'), $label(), $this->schema->apply() ]);
 	}
 
 	public function finish() {

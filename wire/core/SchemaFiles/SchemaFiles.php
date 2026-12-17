@@ -96,6 +96,32 @@ class SchemaFiles extends Wire implements CliModule {
 	protected static $hooksOnly = null;
 
 	/**
+	 * Open handle of the apply lock file while this process holds the lock
+	 *
+	 * @var resource|null
+	 *
+	 */
+	protected static $lock = null;
+
+	/**
+	 * Items that an apply changed in memory and then failed to save, as "kind:id" => true
+	 *
+	 * Such an item compares as equal to its file while the database still has the old settings.
+	 *
+	 * @var array
+	 *
+	 */
+	protected static $unsaved = [];
+
+	/**
+	 * How many times this process has taken the apply lock without releasing it
+	 *
+	 * @var int
+	 *
+	 */
+	protected static $lockDepth = 0;
+
+	/**
 	 * The write-back hooks added by this instance, each `[ object hooked, hook ID ]`
 	 *
 	 * @var array
@@ -526,6 +552,10 @@ class SchemaFiles extends Wire implements CliModule {
 	 * alone unless the `force` option is used. An item whose file was removed since the last
 	 * sync is reported, and deleted only with the `allowDelete` option.
 	 *
+	 * Only one apply runs at a time in an installation. When another is running, nothing is done
+	 * and the one result has the action "locked", unless the `wait` option gives it time to finish.
+	 * A dry run changes nothing, so it does not take the lock.
+	 *
 	 * @param array $options
 	 *  - `names` (array): Only apply the files for these field and template names (default=[] for all)
 	 *  - `dryRun` (bool): Report what would be done without doing it (default=false)
@@ -534,12 +564,109 @@ class SchemaFiles extends Wire implements CliModule {
 	 *     or removing a field from a template (default=false)
 	 *  - `allowDelete` (bool): Delete the fields (with their values) and templates whose file was
 	 *     removed since the last sync (default=false)
+	 *  - `wait` (int): Seconds to wait for another apply to finish before giving up (default=0)
 	 * @return array Results, each `[ 'kind' => string, 'name' => string, 'action' => string, 'note' => string ]`
 	 *
 	 */
 	public function apply(array $options = []) {
 
-		$options = array_merge([ 'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false, 'allowDelete' => false ], $options);
+		$options = array_merge([
+			'names' => [], 'dryRun' => false, 'force' => false, 'allowDestructive' => false, 'allowDelete' => false, 'wait' => 0,
+		], $options);
+
+		if($options['dryRun']) return $this->applyLocked($options);
+
+		if(!$this->lock((int) $options['wait'])) {
+			$time = (int) @filemtime($this->lockFile());
+			$seconds = $time ? max(0, time() - $time) : 0;
+			$note = 'another apply is running' . ($time ? ", started $seconds " . ($seconds === 1 ? 'second' : 'seconds') . ' ago' : '');
+			return [ [ 'kind' => 'schema', 'name' => 'apply', 'action' => 'locked', 'note' => "$note: nothing was done" ] ];
+		}
+
+		try {
+			return $this->applyLocked($options);
+		} finally {
+			$this->unlock();
+		}
+	}
+
+	/**
+	 * Get the name of the file that is locked while an apply runs
+	 *
+	 * It is in the cache directory of the installation and not with the schema files, because
+	 * it is about this installation's database and has no place in version control.
+	 *
+	 * #pw-internal
+	 *
+	 * @return string
+	 *
+	 */
+	public function lockFile() {
+		return $this->wire()->config->paths->cache . 'SchemaFilesApply.lock';
+	}
+
+	/**
+	 * Take the apply lock
+	 *
+	 * The lock is one the operating system keeps on an open file, so it goes away with the
+	 * process that holds it and a failed apply cannot leave it behind. The file itself stays.
+	 * It is empty, and its modification time is when the apply that last held it started.
+	 *
+	 * @param int $wait Seconds to wait for it
+	 * @return bool False when another process has it, or the lock file cannot be opened
+	 *
+	 */
+	protected function lock($wait = 0) {
+		if(self::$lock !== null) {
+			// an apply started from within an apply of this process
+			self::$lockDepth++;
+			return true;
+		}
+		$file = $this->lockFile();
+		$fp = @fopen($file, 'c');
+		if($fp === false) {
+			$this->error("Unable to open apply lock file: $file", Notice::log);
+			return false;
+		}
+		$until = microtime(true) + max(0, $wait);
+		while(!flock($fp, LOCK_EX | LOCK_NB)) {
+			if(microtime(true) >= $until) {
+				fclose($fp);
+				return false;
+			}
+			usleep(250000);
+			clearstatcache(true, $file);
+		}
+		touch($file);
+		clearstatcache(true, $file);
+		$this->wire()->files->chmod($file);
+		self::$lock = $fp;
+		self::$lockDepth = 1;
+		return true;
+	}
+
+	/**
+	 * Release the apply lock
+	 *
+	 */
+	protected function unlock() {
+		if(self::$lock === null) return;
+		if(--self::$lockDepth > 0) return;
+		flock(self::$lock, LOCK_UN);
+		fclose(self::$lock);
+		self::$lock = null;
+		self::$lockDepth = 0;
+	}
+
+	/**
+	 * Implementation for apply(), called with the apply lock held unless it is a dry run
+	 *
+	 * @param array $options As given to apply(), with defaults filled in
+	 * @return array
+	 *
+	 */
+	protected function applyLocked(array $options) {
+
 		$results = [];
 		$files = [];
 		$applyOptions = [
@@ -613,6 +740,10 @@ class SchemaFiles extends Wire implements CliModule {
 					$item = $this->getFileItem($file, $info);
 					if($item['dbData'] === null) continue;
 					$before = $options['before'][$file];
+					if($item['status'] === self::statusSynced && $item['item'] && isset(self::$unsaved["$kind:{$item['item']->id}"])) {
+						// the same as its file in memory only, since its save failed
+						continue;
+					}
 					if($item['status'] === self::statusSynced) {
 						// applied early, and the same as its file only now that what it refers to was renamed
 						if($item['baseData'] === null || !$this->same($item['baseData'], $item['fileData'], $kind)) {
@@ -674,6 +805,12 @@ class SchemaFiles extends Wire implements CliModule {
 				$data = $item['fileData'];
 				$object = $item['item'];
 
+				if($status === self::statusSynced && !$options['dryRun'] && $object && isset(self::$unsaved["$kind:$object->id"])) {
+					// the same as its file only in memory: an earlier apply of it failed after it had
+					// changed the object, so the database is not known to match until it is saved
+					$status = self::statusPending;
+				}
+
 				if($status === self::statusSynced) {
 					// tried again and now the same, because another file's rename was all it waited for
 					unset($results[$file]);
@@ -706,6 +843,7 @@ class SchemaFiles extends Wire implements CliModule {
 					} else {
 						$verb = isset($created[$file]) ? 'created' : $this->applyVerb($status, $item, true);
 						$object = $api->apply($data, $object, $applyOptions);
+						unset(self::$unsaved["$kind:$object->id"]);
 						$dbData = $api->export($object);
 						$this->state()->set($kind, $dbData);
 						$result['action'] = $verb;
@@ -722,6 +860,7 @@ class SchemaFiles extends Wire implements CliModule {
 					$result['action'] = self::statusBlocked;
 					$result['note'] = $e->getMessage();
 					$retry[$file] = $info;
+					if(!$options['dryRun'] && $object && $object->id) self::$unsaved["$kind:$object->id"] = true;
 				}
 
 				$results[$file] = $result;
@@ -1298,7 +1437,14 @@ class SchemaFiles extends Wire implements CliModule {
 		$flags = [];
 		$names = [];
 		foreach($args as $arg) {
-			if(strpos($arg, '--') === 0) $flags[substr($arg, 2)] = true; else $names[] = $arg;
+			if(strpos($arg, '--') !== 0) {
+				$names[] = $arg;
+			} else if(strpos($arg, '=')) {
+				list($flag, $value) = explode('=', substr($arg, 2), 2);
+				$flags[$flag] = $value;
+			} else {
+				$flags[substr($arg, 2)] = true;
+			}
 		}
 
 		if($command === 'status') {
@@ -1342,6 +1488,7 @@ class SchemaFiles extends Wire implements CliModule {
 			$results = $this->apply([
 				'names' => $names, 'dryRun' => isset($flags['dry-run']), 'force' => isset($flags['force']),
 				'allowDestructive' => isset($flags['allow-destructive']), 'allowDelete' => isset($flags['allow-delete']),
+				'wait' => isset($flags['wait']) ? ($flags['wait'] === true ? 30 : (int) $flags['wait']) : 0,
 			]);
 			$this->cliResults($results, 'Nothing to apply');
 
@@ -1403,7 +1550,7 @@ class SchemaFiles extends Wire implements CliModule {
 		return [
 			'status [--all] [--json]' => 'Show where each schema file stands against the database',
 			'diff [name…]' => 'Show the settings that differ between files and database',
-			'apply [--dry-run] [--force] [--allow-destructive] [--allow-delete] [name…]' => 'Make the database match the files',
+			'apply [--dry-run] [--force] [--allow-destructive] [--allow-delete] [--wait[=seconds]] [name…]' => 'Make the database match the files',
 			'export --all | name…' => 'Write fields and templates from the database to files',
 			'lint' => 'Check the files for problems',
 		];
