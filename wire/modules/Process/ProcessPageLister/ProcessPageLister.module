@@ -1259,6 +1259,13 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 				}
 				if($isOrGroup) continue; // field names here identify OR groups
 			}
+			if($selector->field() === '_custom') {
+				// Match PageFinder: with the allowCustom option, the value is another selector string
+				// that is added to this one, so the fields named in it get the same checks.
+				$custom = $this->wire(new Selectors((string) $selector->value()));
+				$denied += $this->getSelectorFieldAccessTemplates($custom, $fieldAccess, $depth + 1, $related);
+				continue;
+			}
 			$names = $selector->fields;
 			if($depth && array_intersect(array('include', 'check_access', 'checkAccess', 'checkaccess'), $names)) {
 				throw new WirePermissionException($this->_('Access modifiers are not allowed in nested selectors.'));
