@@ -328,8 +328,11 @@ class ImageSizerEngineIMagick extends ImageSizerEngine {
 		$this->im->setImageDepth(16);
 
 		$resetGamma = false;
+		// ImageMagick 7 includes alpha in the default channels (6 does not), and applying gamma to it
+		// leaves a halo around transparent edges. All others are kept, as CMYK also needs black.
+		$gammaChannels = \Imagick::CHANNEL_DEFAULT & ~\Imagick::CHANNEL_ALPHA;
 		if($this->imageGamma && $this->imageGamma != 1) {
-			$resetGamma = $this->im->gammaImage($this->imageGamma);
+			$resetGamma = $this->im->gammaImage($this->imageGamma, $gammaChannels);
 		}
 
 		$orientations = null;
@@ -434,7 +437,7 @@ class ImageSizerEngineIMagick extends ImageSizerEngine {
 		}
 
 		if(isset($resetGamma) && $this->imageGamma && $this->imageGamma != 1) {
-			$this->im->gammaImage(1 / $this->imageGamma);
+			$this->im->gammaImage(1 / $this->imageGamma, $gammaChannels);
 		}
 
 		$this->im->setImageDepth(($this->imageDepth > 8 ? 8 : $this->imageDepth));

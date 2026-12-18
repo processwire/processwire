@@ -45,6 +45,7 @@ class WireTest_ImageSizerEngineIMagick extends WireTest {
 		$this->testLibraryAndFormatSupport();
 		$this->testResizeWithoutSRGBOption();
 		$this->testSRGBOptionWithoutProfile();
+		$this->testTransparentEdges();
 		$this->testSRGBOptionWithICCProfile();
 		$this->testSRGBOptionWithCMYKProfile();
 		$this->testOptionalWideGamutFixture();
@@ -145,6 +146,39 @@ class WireTest_ImageSizerEngineIMagick extends WireTest {
 
 		$this->check('sRGB option without source profile resizes image', array(20, 20), $this->imageSize($outFile));
 		$this->check('sRGB option without source profile leaves no ICC profile', false, array_key_exists('icc', $this->imageProfiles($outFile)));
+	}
+
+	/**
+	 * Gamma correction during resize does not change the alpha of transparent edges
+	 *
+	 * processwire/processwire-issues#2396
+	 *
+	 */
+	protected function testTransparentEdges() {
+		if(!$this->engine()->supportsFormat('PNG')) {
+			$this->ok('Imagick PNG support is not available, skipping transparent edges check');
+			return;
+		}
+
+		// alternating opaque and transparent columns, so that every resized pixel blends both
+		$file = $this->testDir . 'transparent-edges.png';
+		$im = new \Imagick();
+		$im->newImage(80, 80, new \ImagickPixel('transparent'), 'png');
+		$draw = new \ImagickDraw();
+		$draw->setFillColor(new \ImagickPixel('#222222'));
+		for($x = 0; $x < 80; $x += 2) $draw->line($x, 0, $x, 79);
+		$im->drawImage($draw);
+		$im->writeImage($file);
+		$im->clear();
+
+		$engine = $this->engine();
+		$engine->prepare($file, [ 'sharpening' => 'none', 'cropping' => false, 'upscaling' => false ]);
+		$this->check('resize of transparent PNG', true, $engine->resize(20, 20));
+
+		$im = new \Imagick($file);
+		$color = $im->getImagePixelColor(10, 10)->getColor(true);
+		$im->clear();
+		$this->check('resized blend of opaque and transparent has about 50% alpha', true, abs($color['a'] - 0.5) < 0.05);
 	}
 
 	protected function testSRGBOptionWithICCProfile() {
