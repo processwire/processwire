@@ -80,7 +80,7 @@ class ProcessWire extends Wire {
 	 * Reversion revision number
 	 * 
 	 */
-	const versionRevision = 261;
+	const versionRevision = 262;
 
 	/**
 	 * Version suffix string (when applicable)
