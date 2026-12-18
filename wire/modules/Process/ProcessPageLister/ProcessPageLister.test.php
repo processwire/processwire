@@ -246,11 +246,21 @@ class WireTest_ProcessPageLister extends WireTest {
 			$this->check('named grouped fields retain context protection', 1, $lister->countForTest("$base, choice@$contextName%=SYNTHETIC-LISTER-MARKER"));
 			$this->check('field tag filters cannot bypass context checks', 1, $lister->countForTest("$base, {$name}_tag%=SYNTHETIC-LISTER-MARKER"));
 			$this->check('sorting cannot use restricted contexts', 1, $lister->countForTest("$base, sort=$contextName"));
+			// _custom values are selector strings that PageFinder adds to the selector, so they get the same checks
+			$this->check('custom filter retains permitted pages', 2, $lister->countForTest("$base, _custom=\"$normal%=SYNTHETIC-LISTER-MARKER\""));
+			foreach(array('SYNTHETIC-LISTER-MARKER', 'SYNTHETIC-ABSENT') as $value) {
+				$this->check('custom filter on globally restricted field stays zero', 0, $lister->countForTest("$base, _custom=\"$global%=$value\""));
+			}
+			$this->check('custom filter cannot use restricted contexts', array($pages['allowed']->id), $lister->idsForTest("$base, _custom=\"$contextName%=SYNTHETIC-LISTER-MARKER\""));
+			$this->check('custom filter with multiple conditions retains context protection', 1, $lister->countForTest("$base, _custom=\"$normal%=SYNTHETIC-LISTER-MARKER, $contextName%=SYNTHETIC-LISTER-MARKER\""));
+			$this->check('custom OR groups cannot use restricted contexts', 1, $lister->countForTest("$base, _custom=\"choice=($contextName%=SYNTHETIC-LISTER-MARKER), choice=($normal%=SYNTHETIC-ABSENT)\""));
+			$this->check('custom sorting cannot use restricted contexts', 1, $lister->countForTest("$base, _custom=\"sort=$contextName\""));
 			$this->check('permitted related field query remains usable', 1, $lister->countForTest("$base, $refs.$normal%=SYNTHETIC-LISTER-MARKER"));
 			$this->check('permitted subselector remains usable', 1, $lister->countForTest("$base, $refs=[$normal%=SYNTHETIC-LISTER-MARKER]"));
 			$this->check('configured permitted predicate retains allowed contexts', 1, $wire->pages->count($lister->configuredSelectorForTest($base, "$contextName%=SYNTHETIC-LISTER-MARKER")));
 			$this->check('configured restricted predicate does not bypass field access', 0, $wire->pages->count($lister->configuredSelectorForTest($base, "$global%=SYNTHETIC-LISTER-MARKER")));
-			foreach(array("$refs.$contextName%=SYNTHETIC-LISTER-MARKER", "parent.$global%=SYNTHETIC-LISTER-MARKER", "$refs=[$contextName%=SYNTHETIC-LISTER-MARKER]", 'choice=(check_access=0)', 'pass%=SYNTHETIC') as $query) {
+			foreach(array("$refs.$contextName%=SYNTHETIC-LISTER-MARKER", "parent.$global%=SYNTHETIC-LISTER-MARKER", "$refs=[$contextName%=SYNTHETIC-LISTER-MARKER]", 'choice=(check_access=0)', 'pass%=SYNTHETIC',
+				"_custom=\"$refs.$contextName%=SYNTHETIC-LISTER-MARKER\"", '_custom="include=all"', '_custom="check_access=0"') as $query) {
 				$lister->errors('clear');
 				$this->check('unsafe related/nested filter produces no matches: ' . $query, 0, $lister->countForTest("$base, $query"));
 				$this->check('rejected filter records an error notice', true, count($lister->errors('clear')) > 0);
