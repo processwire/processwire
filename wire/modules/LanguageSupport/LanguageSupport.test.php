@@ -87,6 +87,45 @@ class WireTest_LanguageSupport extends WireTest {
 		$this->testLanguageAlternateFields();
 		$this->testLanguageAlternateFieldsRender();
 		$this->testLanguageTitleOutput();
+		$this->testLanguageFileItemOutput();
+	}
+
+	/**
+	 * The source file path from a translation file is entity encoded in the language editor file list
+	 *
+	 */
+	protected function testLanguageFileItemOutput() {
+		$wire = $this->wire();
+		$sanitizer = $wire->sanitizer;
+		$language = $wire->languages->getDefault();
+		$translator = $language->translator;
+		$textdomain = $translator->filenameToTextdomain('site/templates/wiretests-language-file.php');
+		$file = $language->filesManager()->path() . "$textdomain.json";
+		$source = 'site/templates/Tom & Jerry <b>source</b> "file".php';
+		
+		try {
+			$translator->unloadTextdomain($textdomain);
+			// written to the files directory only, the language is not saved
+			file_put_contents($file, json_encode([
+				'file' => $source, 
+				'textdomain' => $textdomain, 
+				'translations' => [ 'wiretests' => [ 'text' => 'Translated' ] ],
+			]));
+			$pagefile = $this->wire(new Pagefile($language->language_files, $file));
+			$this->check('fixture translation file has the source path as entered', $source, $translator->getTextdomain($textdomain)['file']);
+			$translator->unloadTextdomain($textdomain);
+			
+			$process = $this->wire(new ProcessLanguage());
+			$event = $this->wire(new HookEvent([ 'arguments' => [ $pagefile ], 'return' => '' ]));
+			$process->renderInputfieldFileItem($event);
+			$out = (string) $event->return;
+			$this->check('language file item has the encoded source path', true, strpos($out, '/' . $sanitizer->entities($source)) !== false);
+			$this->check('language file item has no source path markup', false, strpos($out, '<b>'));
+			$this->check('language file item links to its textdomain', true, strpos($out, "textdomain=$textdomain'") !== false);
+		} finally {
+			$translator->unloadTextdomain($textdomain);
+			if(is_file($file)) $wire->files->unlink($file);
+		}
 	}
 
 	/**

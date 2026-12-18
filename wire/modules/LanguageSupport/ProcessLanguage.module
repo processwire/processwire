@@ -225,8 +225,9 @@ class ProcessLanguage extends ProcessPageType {
 		$textdomain = basename($pagefile->basename, '.json');
 
 		$data = $page->translator->getTextdomain($textdomain);
-		$file = $data['file']; 
+		$file = (string) $data['file']; 
 		$pathname = $this->wire()->config->paths->root . $file;
+		$fileLabel = $this->wire()->sanitizer->entities($file);
 		$translations =& $data['translations'];
 		$total = count($translations); 
 		
@@ -270,7 +271,7 @@ class ProcessLanguage extends ProcessPageType {
 
 		$out = 	
 			"<div class='InputfieldFileData InputfieldFileLanguageInfo'>" . 
-				"<span class='InputfieldFileLanguageFilename description'>/$file &#8212;</span> <span class='notes'>$message</span> " .
+				"<span class='InputfieldFileLanguageFilename description'>/$fileLabel &#8212;</span> <span class='notes'>$message</span> " .
 				"<a class='action' href='{$translationUrl}edit/?language_id={$page->id}&amp;textdomain=$textdomain'>&nbsp; " . 
 				wireIconMarkup('edit') . " $editLabel " . wireIconMarkup('angle-double-right', 'hover-only') . "</a>" . 
 			"</div>";
