@@ -2421,8 +2421,22 @@ class Sanitizer extends Wire {
 		if(!empty($options['allowSchemes']) || !empty($options['disallowSchemes'])) {
 			// check scheme again since decoding above may have changed it (i.e. "%6Aavascript:")
 			// using the same normalization as browsers: leading C0/space trimmed, tabs/newlines removed
-			$test = preg_replace('/[\t\n\r]+/', '', ltrim($value, "\x00..\x20"));
-			if(preg_match('/^([a-z][-a-z0-9+.]*):/i', $test, $matches)) {
+			$tests = array($value);
+			if(strpos($value, '&') !== false) {
+				// also check the scheme with HTML entities decoded (i.e. "javascript&#58;" or "java&Tab;script:"),
+				// as they would be when the URL is used in an HTML attribute. Numeric entities are decoded
+				// here since browsers also decode those for control characters or without closing semicolon.
+				// Only ASCII characters are relevant to the scheme, so others are left as-is. 
+				$decoded = preg_replace_callback('/&#(x[0-9a-f]+|[0-9]+);?/i', function($m) {
+					$code = stripos($m[1], 'x') === 0 ? hexdec(substr($m[1], 1)) : (int) $m[1];
+					return $code > 0 && $code < 128 ? chr($code) : $m[0];
+				}, $value);
+				$decoded = html_entity_decode($decoded, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+				if($decoded !== $value) $tests[] = $decoded;
+			}
+			foreach($tests as $test) {
+				$test = preg_replace('/[\t\n\r]+/', '', ltrim($test, "\x00..\x20"));
+				if(!preg_match('/^([a-z][-a-z0-9+.]*):/i', $test, $matches)) continue;
 				$scheme = strtolower($matches[1]);
 				if((!empty($options['allowSchemes']) && !in_array($scheme, $options['allowSchemes']))
 					|| (!empty($options['disallowSchemes']) && in_array($scheme, $options['disallowSchemes']))) {
