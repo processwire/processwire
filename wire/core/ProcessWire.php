@@ -964,6 +964,9 @@ class ProcessWire extends Wire {
 	/**
 	 * Call method
 	 * 
+	 * When the method is the name of an API variable and there are no arguments, it returns the
+	 * API variable, i.e. `$wire->config()`, like it does when called on any other Wire object.
+	 *
 	 * @param string $method
 	 * @param array $arguments
 	 * @return mixed
@@ -973,8 +976,17 @@ class ProcessWire extends Wire {
 	public function __call($method, $arguments) {
 		if(method_exists($this, "___$method")) return parent::__call($method, $arguments); 
 		$value = $this->__get($method);
-		if(is_object($value)) return call_user_func_array(array($value, '__invoke'), $arguments); 
-		return parent::__call($method, $arguments);
+		if(!is_object($value)) return parent::__call($method, $arguments);
+		if(empty($arguments) && !$value instanceof \Closure) return $value;
+		if(!method_exists($value, '__invoke')) {
+			// use API function when available, i.e. $wire->session('key')
+			return parent::__call($method, $arguments);
+		}
+		if(count($arguments) > 1 && in_array($method, [ 'config', 'page', 'user' ])) {
+			// set a value, i.e. $wire->config('key', 'value')
+			return parent::__call($method, $arguments);
+		}
+		return call_user_func_array(array($value, '__invoke'), $arguments);
 	}
 
 	/**

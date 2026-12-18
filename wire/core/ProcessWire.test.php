@@ -46,6 +46,45 @@ class WireTest_ProcessWire extends WireTest {
 		$this->check('includeFile() includes compiled source file', true, $included);
 		$this->check('compiled source executes from original file directory', rtrim($this->path, '/'), $output);
 		$this->check('includeFile() restores cwd after compiled source', $cwd, getcwd());
+
+		$this->testApiVarCalls();
+	}
+
+	/**
+	 * API variables called as methods of $wire behave as they do on other Wire objects
+	 *
+	 * processwire/processwire-issues#2395
+	 *
+	 */
+	protected function testApiVarCalls() {
+		$wire = $this->wire();
+		$config = $wire->config;
+
+		// no arguments
+		foreach([ 'config', 'fields', 'modules', 'page', 'pages', 'sanitizer', 'session', 'templates', 'user', 'users' ] as $name) {
+			$this->check("\$wire->$name() returns the API variable", true, $wire->$name() === $wire->fuel($name));
+		}
+
+		// getting and setting
+		$key = uniqid('wireTest');
+		$this->check('$wire->config(key) gets a value', $config->dbName, $wire->config('dbName'));
+		$this->check('$wire->config(key) is null when not set', null, $wire->config($key));
+		$this->check('$wire->config(key, value) returns $config', true, $wire->config($key, 'test') === $config);
+		$this->check('$wire->config(key, value) sets a value', 'test', $config->get($key));
+		$config->remove($key);
+
+		// API variables that have no __invoke() method
+		$this->check('$wire->sanitizer(name, value) sanitizes', 'test', $wire->sanitizer('text', '<b>test</b>'));
+		$this->check('$wire->input(get) returns $input->get', true, $wire->input('get') === $wire->input->get());
+		$this->check('$wire->users(name) gets a user', $wire->config->guestUserPageID, $wire->users('guest')->id);
+		$this->check('$wire->session(key) is null when not set', null, $wire->session($key));
+		$this->check('$wire->cache(name) is null when not set', null, $wire->cache($key));
+
+		// API variable that is a function
+		$wire->fuel()->set($key, function($value = 'none') { return "called: $value"; });
+		$this->check('closure API variable is called without arguments', 'called: none', $wire->$key());
+		$this->check('closure API variable is called with arguments', 'called: 1', $wire->$key(1));
+		$wire->fuel()->remove($key);
 	}
 
 	public function finish() {
