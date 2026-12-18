@@ -1054,8 +1054,46 @@ class WireHttp extends Wire {
 			}
 		}
 
+		// curl and fopen decode chunked responses on their own, but here we have to do it
+		$encoding = (string) $this->getResponseHeader('transfer-encoding');
+		if(strlen($response) && preg_match('/\bchunked\s*$/i', $encoding)) {
+			$response = $this->decodeChunked($response);
+			if($response === false) $this->error[] = $this->_('invalid or incomplete chunked response');
+		}
+
 		return $response;
 
+	}
+
+	/**
+	 * Decode an HTTP response body that uses chunked transfer encoding
+	 *
+	 * @param string $body Encoded response body
+	 * @return string|false Decoded body, or false if it is malformed or incomplete
+	 * @since 3.0.279
+	 *
+	 */
+	protected function decodeChunked($body) {
+		$result = '';
+		$offset = 0;
+		$length = strlen($body);
+
+		while(($pos = strpos($body, "\r\n", $offset)) !== false) {
+			// chunk size is in hex and may be followed by extensions, i.e. "1a;name=value"
+			list($size) = explode(';', substr($body, $offset, $pos - $offset), 2);
+			$size = trim($size);
+			if(!ctype_xdigit($size)) return false;
+			$size = hexdec($size);
+			if($size == 0) return $result; // last chunk, only optional trailers can follow
+			$offset = $pos + 2;
+			if($size > $length - $offset) return false;
+			$result .= substr($body, $offset, $size);
+			$offset += $size;
+			if(substr($body, $offset, 2) !== "\r\n") return false;
+			$offset += 2;
+		}
+
+		return false; // ended without a last chunk
 	}
 
 	/**

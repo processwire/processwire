@@ -42,6 +42,7 @@ class WireTest_WireHttp extends WireTest {
 		$this->testValidateURL();
 		$this->testDownload();
 		$this->testDownloadTimeout();
+		$this->testChunkedSocketResponse();
 		$this->testGetJSON();
 		$this->testSendOptions();
 		$this->testLastSendType();
@@ -476,6 +477,53 @@ class WireTest_WireHttp extends WireTest {
 		fclose($server);
 	}
 
+	/**
+	 * Socket requests decode responses that use chunked transfer encoding
+	 *
+	 * processwire/processwire-issues#2397
+	 *
+	 */
+	protected function testChunkedSocketResponse() {
+		$chunks = "6\r\n{\"ok\":\r\n5\r\ntrue}\r\n";
+		$http = new WireTest_WireHttpChunked();
+		$this->wire($http);
+
+		$tests = [
+			'two chunks' => [ "{$chunks}0\r\n\r\n", '{"ok":true}' ],
+			'extensions and trailers' => [ "6;a=b\r\n{\"ok\":\r\n5\r\ntrue}\r\n0\r\nX-Test: 1\r\n\r\n", '{"ok":true}' ],
+			'hex size and line endings in data' => [ "C\r\n0\r\n\r\n0\r\n\r\nab\r\n0\r\n\r\n", "0\r\n\r\n0\r\n\r\nab" ],
+			'empty body' => [ "0\r\n\r\n", '' ],
+			'no last chunk' => [ $chunks, false ],
+			'truncated chunk' => [ "6\r\n{\"ok\":\r\n5\r\ntr", false ],
+			'size that is not hex' => [ "zz\r\n{\"ok\":true}\r\n0\r\n\r\n", false ],
+			'size that does not match the data' => [ "3\r\n{\"ok\":\r\n0\r\n\r\n", false ],
+		];
+		foreach($tests as $label => $test) {
+			$this->check("decode chunked: $label", $test[1], $http->testDecode($test[0]));
+		}
+
+		// a real socket request, with the server in a separate PHP process
+		$code =
+			'$s = stream_socket_server("tcp://127.0.0.1:0"); ' .
+			'echo stream_socket_get_name($s, false) . "\n"; ' .
+			'$c = stream_socket_accept($s, 5); fread($c, 8192); ' .
+			'fwrite($c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" . base64_decode("' .
+			base64_encode("{$chunks}0\r\n\r\n") . '")); fclose($c);';
+		$process = function_exists('proc_open') && PHP_SAPI === 'cli'
+			? proc_open([ PHP_BINARY, '-r', $code ], [ 1 => [ 'pipe', 'w' ] ], $pipes)
+			: false;
+		if(!$process) {
+			$this->ok('Unable to start a local test server, skipping chunked socket request');
+			return;
+		}
+		$address = trim((string) fgets($pipes[1]));
+		$result = $http->get("http://$address/", [], [ 'use' => 'socket' ]);
+		fclose($pipes[1]);
+		proc_terminate($process);
+		proc_close($process);
+		$this->check('get() with socket decodes a chunked response', '{"ok":true}', $result);
+	}
+
 	protected function testGetJSON() {
 		// getJSON() on a non-JSON URL returns null (json_decode of HTML)
 		$http = $this->newHttp();
@@ -528,5 +576,15 @@ class WireTest_WireHttp extends WireTest {
 		$http = $this->newHttp();
 		$http->get($this->testUrl, [], ['use' => 'fopen', 'resetRequest' => true]);
 		$this->check('getLastSendType() returns fopen after fopen request', 'fopen', $http->getLastSendType());
+	}
+}
+
+/**
+ * Exposes the chunked response decoder for tests
+ *
+ */
+class WireTest_WireHttpChunked extends WireHttp {
+	public function testDecode($body) {
+		return $this->decodeChunked($body);
 	}
 }
