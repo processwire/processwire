@@ -2690,7 +2690,16 @@ class ProcessTemplate extends Process implements ConfigurableModule {
 		$property = $input->post('property');
 		$error = '';
 		
-		if(!$this->template) {
+		try {
+			$this->wire()->session->CSRF->validate();
+		} catch(WireCSRFException $e) {
+			$error = $e->getMessage();
+		}
+		
+		if($error) {
+			// request token did not validate
+			
+		} else if(!$this->template) {
 			$error = 'No template specified';
 			
 		} else if(!$property) {
