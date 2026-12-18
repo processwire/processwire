@@ -340,7 +340,7 @@ class ProcessLanguage extends ProcessPageType {
 			return count($value); 
 		} else if($name == 'title') { 
 			if(!$value) return '(blank)';
-			return (string) $value;
+			return $this->wire()->sanitizer->entities1((string) $value);
 		} else {
 			return parent::renderListFieldValue($name, $value); 
 		}
