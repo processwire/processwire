@@ -199,8 +199,9 @@ class InputfieldPageTable extends Inputfield {
 					$out .= "<br /><a class='InputfieldPageTableOrphansAll' href='#'>" . $this->_('Select all') . "</a> ";
 				}
 				foreach($this->orphans as $item) {
-					$label = $item->title;
+					$label = (string) $item->title;
 					if(!strlen($label)) $label = $item->name; 
+					$label = $sanitizer->entities1($label);
 					$out .= 
 						"&nbsp; <label>" . 
 						"<input type='checkbox' class='uk-checkbox' name='{$this->name}__add_orphan[]' value='$item->id' /> " . 
