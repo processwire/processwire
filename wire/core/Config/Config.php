@@ -152,6 +152,7 @@
  * @property array $modals Settings for modal windows #pw-group-admin
  * @property array $preloadCacheNames Cache names to preload at beginning of request #pw-group-system
  * @property bool $allowExceptions Allow Exceptions to propagate? (default=false, specify true only if you implement your own exception handler) #pw-group-system
+ * @property array $schemaFiles Schema files: keep fields and templates as files in /site/schema/ @since 3.0.279 #pw-group-system
  * @property bool $usePoweredBy Use the x-powered-by header? Set to false to disable. #pw-group-system
  * @property bool $useFunctionsAPI Allow most API variables to be accessed as functions? (see /wire/core/FunctionsAPI.php) #pw-group-system
  * @property bool|int $useMarkupRegions Enable support for front-end markup regions? True to enable or int 2 to enable also with file regions. #pw-group-system

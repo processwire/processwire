@@ -8,7 +8,7 @@
  * without executing it and so that a file written back by ProcessWire is the same as
  * the one that was read.
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *

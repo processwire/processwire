@@ -7,7 +7,7 @@
  * between installations. In a schema file it is a name (template, field, role) or a path (page).
  * Settings for a language (`label1012`) are keyed by language name in a file (`label.de`).
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *

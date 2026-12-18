@@ -2103,17 +2103,25 @@ $config->allowExceptions = false;
 $config->usePoweredBy = true;
 
 /**
- * Schema files: keep field definitions as files in /site/schema/ (WORK IN PROGRESS, DO NOT ENABLE)
+ * Schema files: keep fields and templates as files in /site/schema/ (EXPERIMENTAL)
  * 
- * This feature is under development and is not ready for use. Please leave it disabled. 
- * The file format and behavior may change without notice or a migration path. 
+ * This feature is experimental. It is usable, though the file format, settings and behavior 
+ * may still change between versions. Try it on a copy of a site before relying on it.
  * 
- * Specify true to enable with default settings, or an array to enable with any of these: 
+ * With it enabled, each field and template has a file that can be kept in version control
+ * and deployed with the site. `php index.php schema` lists the commands that compare the 
+ * files with the database and apply them. 
  * 
- * - `path` (string): Directory for the schema files, where the default is /site/schema/.
+ * To use, copy the setting to /site/config.php and change the values there. Specify all of 
+ * the settings you want, as the array in /site/config.php replaces this one.
+ * 
+ * - `enabled` (bool): Enable schema files? (default=false)
  * - `writeBack` (bool): Update the schema files when a field or template is saved in this
- *   installation? (default=true). Use true where fields and templates are edited (development)
- *   and false where the files are deployed to and applied (staging, production). 
+ *    installation? (default=false). Use true where fields and templates are edited (development)
+ *    and false where the files are deployed to and applied (staging, production). 
+ * - `path` (string): Directory for the schema files, or blank for /site/schema/ (default='')
+ * - `fieldtypes` (array): Class names of Fieldtypes to include that have not declared schema
+ *    files support themselves, for those that keep all of their settings with the field (default=[])
  * 
  * Why `writeBack` matters: when true, this installation is an author of the schema. A field 
  * changed in the admin is written to its file and counts as in sync. On a live site that 
@@ -2123,20 +2131,25 @@ $config->usePoweredBy = true;
  * as well), and apply leaves the item alone until you export it or apply with `--force`.
  * 
  * ~~~~~
- * // development: /site/config-dev.php or wherever fields and templates are edited
- * $config->schemaFiles = true;
+ * // development: where fields and templates are edited
+ * $config->schemaFiles = [ 'enabled' => true, 'writeBack' => true ];
  * 
- * // production: /site/config.php
- * $config->schemaFiles = [ 'writeBack' => false ];
+ * // production: where the files are deployed to and applied
+ * $config->schemaFiles = [ 'enabled' => true, 'writeBack' => false ];
  * ~~~~~
  * 
  * #pw-internal
  * 
- * @var bool|array
+ * @var array
  * @since 3.0.279
  * 
  */
-$config->schemaFiles = false;
+$config->schemaFiles = [
+	'enabled' => false,
+	'writeBack' => false,
+	'path' => '',
+	'fieldtypes' => [],
+];
 
 /**
  * Chunk size for lazy-loaded pages used by $pages->findMany()

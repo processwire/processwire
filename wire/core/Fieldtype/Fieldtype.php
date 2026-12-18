@@ -368,7 +368,7 @@ abstract class Fieldtype extends WireData implements Module {
 	/**
 	 * Get schema data for the given field, beyond what is stored with the field itself
 	 *
-	 * WORK IN PROGRESS: part of the schema files feature (see the SchemaFiles class), and the
+	 * EXPERIMENTAL: part of the schema files feature (see the SchemaFiles class), and the
 	 * name, arguments and return value may change.
 	 *
 	 * The return value tells schema files whether and how fields of this type can be managed:
@@ -398,7 +398,7 @@ abstract class Fieldtype extends WireData implements Module {
 	/**
 	 * Make the given field match the given schema data
 	 *
-	 * WORK IN PROGRESS: part of the schema files feature (see the SchemaFiles class), and the
+	 * EXPERIMENTAL: part of the schema files feature (see the SchemaFiles class), and the
 	 * name, arguments and return value may change.
 	 *
 	 * Only called for Fieldtypes that return a non-empty array from `getSchemaData()`, and `$data`

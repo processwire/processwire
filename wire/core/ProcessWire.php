@@ -835,8 +835,10 @@ class ProcessWire extends Wire {
 		$this->updater->ready();
 		unset($this->updater);
 		if($this->debug) Debug::saveTimer('boot.modules.autoload.ready'); 
-		if($this->wire()->config->schemaFiles) {
-			$schemaFiles = new SchemaFiles(); // work in progress
+		$schemaFiles = $this->wire()->config->schemaFiles;
+		$useSchemaFiles = $schemaFiles === true || (is_array($schemaFiles) && !empty($schemaFiles['enabled']));
+		if($useSchemaFiles) {
+			$schemaFiles = new SchemaFiles(); // experimental
 			$this->wire($schemaFiles);
 			$schemaFiles->addHooks();
 		}
@@ -844,7 +846,7 @@ class ProcessWire extends Wire {
 			$cli = new ProcessWireCli($this);
 			$cli->addCli('docs', 'WireApiDocs', 'ProcessWire API docs');
 			$cli->addCli('request', 'WireCliRequest', 'Run a URL as a web request');
-			if($this->wire()->config->schemaFiles) $cli->addCli('schema', 'SchemaFiles', 'Schema files (work in progress)');
+			if($useSchemaFiles) $cli->addCli('schema', 'SchemaFiles', 'Schema files (experimental)');
 			$cli->execute();
 		}
 	}

@@ -3,7 +3,7 @@
 /**
  * Schema files support for one kind of item: what fields and templates have in common
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *

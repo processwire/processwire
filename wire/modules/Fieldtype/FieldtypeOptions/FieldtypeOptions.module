@@ -614,7 +614,7 @@ class FieldtypeOptions extends FieldtypeMulti implements Module {
 	}
 	
 	/**
-	 * Get this field's options for its schema file (work in progress feature, see SchemaFiles)
+	 * Get this field's options for its schema file (experimental feature, see SchemaFiles)
 	 *
 	 * Options are indexed by ID and in sorted order. IDs are part of the schema, since page
 	 * values store them. Language values use the language name: `title.de`.
@@ -649,7 +649,7 @@ class FieldtypeOptions extends FieldtypeMulti implements Module {
 	}
 
 	/**
-	 * Make this field's options match those from its schema file (work in progress feature, see SchemaFiles)
+	 * Make this field's options match those from its schema file (experimental feature, see SchemaFiles)
 	 *
 	 * Deleting an option also deletes the page values that use it, so that is refused
 	 * unless the `allowDestructive` option is true.

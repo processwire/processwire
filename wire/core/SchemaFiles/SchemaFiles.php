@@ -6,13 +6,14 @@
  * #pw-summary Keeps the definition of each field and template in a file under /site/schema/, so that schema can be versioned and deployed.
  *
  * #pw-body =
- * WORK IN PROGRESS: this feature is not yet ready for use. The file format, the uid scheme
- * and the commands may all change without a migration path. Fields and templates are handled
- * so far, and only the Fieldtypes that say they support it or keep everything in the field's row.
+ * EXPERIMENTAL: this feature is usable, though the file format, the settings and the commands
+ * may still change between versions. Fields and templates are handled so far, and only the
+ * Fieldtypes that say they support it or keep everything in the field's row.
  *
  * The database remains what ProcessWire reads at runtime. Files are written from the
  * database with `export` and written to the database with `apply`. Nothing happens
- * unless `$config->schemaFiles` is enabled.
+ * unless the `enabled` setting of `$config->schemaFiles` is true. See /wire/config.php
+ * for the settings, and for why `writeBack` should be false on a live site.
  *
  * ~~~~~
  * php index.php schema status
@@ -130,25 +131,44 @@ class SchemaFiles extends Wire implements CliModule {
 	protected $hookIds = [];
 
 	/**
+	 * Default settings, for those that `$config->schemaFiles` does not have
+	 *
+	 * @var array
+	 *
+	 */
+	protected $defaults = [
+		'enabled' => false,
+		'writeBack' => false,
+		'path' => '',
+		'fieldtypes' => [],
+		'stateTable' => '', // for the tests: another table than schema_state
+	];
+
+	/**
 	 * Is the feature enabled?
 	 *
 	 * @return bool
 	 *
 	 */
 	public function enabled() {
-		return !empty($this->wire()->config->schemaFiles);
+		return (bool) $this->getSetting('enabled');
 	}
 
 	/**
 	 * Get a value from the $config->schemaFiles array
 	 *
+	 * A setting the array does not have has its default value. Boolean true for
+	 * `$config->schemaFiles` is the same as an array with only `enabled` true.
+	 *
 	 * @param string $key
-	 * @return mixed|null
+	 * @return mixed|null Null when there is no such setting
 	 *
 	 */
 	public function getSetting($key) {
 		$settings = $this->wire()->config->schemaFiles;
-		return is_array($settings) && isset($settings[$key]) ? $settings[$key] : null;
+		if($settings === true) $settings = [ 'enabled' => true ];
+		if(is_array($settings) && array_key_exists($key, $settings)) return $settings[$key];
+		return isset($this->defaults[$key]) ? $this->defaults[$key] : null;
 	}
 
 	/**
@@ -1236,11 +1256,11 @@ class SchemaFiles extends Wire implements CliModule {
 	/**
 	 * Add the hooks that keep schema files current as fields and templates are saved, renamed and deleted
 	 *
-	 * Does nothing if the `writeBack` setting is false.
+	 * Does nothing unless the `writeBack` setting is true.
 	 *
 	 */
 	public function addHooks() {
-		if($this->getSetting('writeBack') === false || count($this->hookIds)) return;
+		if(!$this->getSetting('writeBack') || count($this->hookIds)) return;
 		$fields = $this->wire()->fields;
 		$templates = $this->wire()->templates;
 		$fieldgroups = $this->wire()->fieldgroups;
@@ -1506,7 +1526,7 @@ class SchemaFiles extends Wire implements CliModule {
 	public function executeCli(array $args) {
 
 		if(!$this->enabled()) {
-			echo "Schema files are not enabled (\$config->schemaFiles)";
+			echo "Schema files are not enabled: set 'enabled' to true in \$config->schemaFiles";
 			return 1;
 		}
 

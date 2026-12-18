@@ -1,7 +1,7 @@
 <?php namespace ProcessWire;
 
 /**
- * Tests for SchemaFiles (work in progress feature)
+ * Tests for SchemaFiles (experimental feature)
  *
  * Uses a temporary schema directory under /site/assets/cache/, never /site/schema/, and a state
  * table of its own, never the schema_state table. An installation that uses schema files has
@@ -23,7 +23,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$config = $this->wire()->config;
 		$this->path = $config->paths->cache . 'WireTestSchemaFiles/';
 		$this->configBefore = $config->schemaFiles;
-		$config->schemaFiles = [ 'path' => $this->path, 'stateTable' => $this->stateTable ];
+		$config->schemaFiles = [ 'enabled' => true, 'writeBack' => true, 'path' => $this->path, 'stateTable' => $this->stateTable ];
 		$this->schema = $this->wire(new SchemaFiles());
 		SchemaFiles::hooksOnly($this->schema);
 		$this->cleanup();
@@ -93,6 +93,20 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('cli: apply exits with 2 when another apply has the lock', 2, $exit);
 		list($exit) = $cli([ 'bogus' ]);
 		$this->check('cli: unknown command exits with 1', 1, $exit);
+
+		// settings: what the array does not have is the default, and true is enabled with the defaults
+		$config = $this->wire()->config;
+		$settings = $config->schemaFiles;
+		$get = function() {
+			return [ $this->schema->enabled(), $this->schema->getSetting('writeBack'), $this->schema->getSetting('path'), $this->schema->getSetting('nope') ];
+		};
+		$config->schemaFiles = true;
+		$this->check('settings: true is enabled with defaults', [ true, false, '', null ], $get());
+		$config->schemaFiles = [ 'writeBack' => true ];
+		$this->check('settings: not enabled unless it says so', [ false, true, '', null ], $get());
+		$config->schemaFiles = false;
+		$this->check('settings: false is disabled', [ false, false, '', null ], $get());
+		$config->schemaFiles = $settings;
 	}
 
 	/**

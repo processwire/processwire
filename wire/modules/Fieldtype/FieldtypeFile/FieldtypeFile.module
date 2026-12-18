@@ -1917,7 +1917,7 @@ class FieldtypeFile extends FieldtypeMulti implements ConfigurableModule, Fieldt
 	}
 
 	/**
-	 * Get the custom fields of this field and their contexts (work in progress feature, see SchemaFiles)
+	 * Get the custom fields of this field and their contexts (experimental feature, see SchemaFiles)
 	 *
 	 * The custom fields are those of the template named "field-{name}", which has no schema file of
 	 * its own. Of that template only its fields and their contexts are kept, since nothing else
@@ -1952,7 +1952,7 @@ class FieldtypeFile extends FieldtypeMulti implements ConfigurableModule, Fieldt
 	}
 
 	/**
-	 * Make the custom fields of this field match its schema file (work in progress feature, see SchemaFiles)
+	 * Make the custom fields of this field match its schema file (experimental feature, see SchemaFiles)
 	 *
 	 * Creates the custom fields template when the field has none, and deletes it when the data
 	 * has no `customFields`. Values that files have for a removed custom field stay with the files.

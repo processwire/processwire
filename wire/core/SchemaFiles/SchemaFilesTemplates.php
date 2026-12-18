@@ -11,7 +11,7 @@
  * A fieldgroup has no file of its own. Its fields are in the file of the template that has
  * the same name. A template that uses another template's fieldgroup names it in `fieldgroup`.
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *

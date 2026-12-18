@@ -9,7 +9,7 @@
  * The `schema_state` table is created the first time something is stored, so an installation
  * that does not use schema files never has it.
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *

@@ -7,7 +7,7 @@
  * field's stored row (`Field::getTableData()`) with IDs converted to names and paths, and
  * with settings that describe only this installation left out.
  *
- * WORK IN PROGRESS: part of the schema files feature, which is not yet ready for use.
+ * EXPERIMENTAL: part of the schema files feature, which may still change between versions.
  *
  * #pw-internal
  *
