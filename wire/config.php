@@ -2108,6 +2108,28 @@ $config->usePoweredBy = true;
  * This feature is under development and is not ready for use. Please leave it disabled. 
  * The file format and behavior may change without notice or a migration path. 
  * 
+ * Specify true to enable with default settings, or an array to enable with any of these: 
+ * 
+ * - `path` (string): Directory for the schema files, where the default is /site/schema/.
+ * - `writeBack` (bool): Update the schema files when a field or template is saved in this
+ *   installation? (default=true). Use true where fields and templates are edited (development)
+ *   and false where the files are deployed to and applied (staging, production). 
+ * 
+ * Why `writeBack` matters: when true, this installation is an author of the schema. A field 
+ * changed in the admin is written to its file and counts as in sync. On a live site that 
+ * means the next deployment of the files overwrites that file, and `schema apply` then 
+ * replaces the change that was made in the admin without saying so. When false, the files are
+ * only read, the change shows in `schema status` as drift (or conflict, when its file changed
+ * as well), and apply leaves the item alone until you export it or apply with `--force`.
+ * 
+ * ~~~~~
+ * // development: /site/config-dev.php or wherever fields and templates are edited
+ * $config->schemaFiles = true;
+ * 
+ * // production: /site/config.php
+ * $config->schemaFiles = [ 'writeBack' => false ];
+ * ~~~~~
+ * 
  * #pw-internal
  * 
  * @var bool|array

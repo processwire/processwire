@@ -78,7 +78,12 @@ interface CliModule {
 	 *
 	 * No need for a trailing newline in the output: ProcessWire adds one already.
 	 *
+	 * Exit status: return nothing (or 0) for success. Return an integer from 1 to 255, or false
+	 * for 1, when something went wrong, and the process ends with that exit status so that a
+	 * script can tell (3.0.279+). An uncaught exception also ends it with exit status 1.
+	 *
 	 * @param array $args Command line arguments passed, excluding module/cli name
+	 * @return int|bool|null|void
 	 *
 	 */
 	public function executeCli(array $args);

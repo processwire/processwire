@@ -226,6 +226,7 @@ class WireTests extends WireData implements Module, ConfigurableModule, CliModul
 		} else {
 			$this->runTests($args[0]);
 		}
+		return $this->failed > 0 ? 1 : 0;
 	}
 
 	/**

@@ -474,6 +474,10 @@ class SchemaFiles extends Wire implements CliModule {
 				$items[] = $item;
 			}
 			$tracked = $this->state()->getNames($k);
+			$invalid = false;
+			foreach($items as $item) {
+				if($item['kind'] === $k && $item['status'] === self::statusInvalid) $invalid = true;
+			}
 			foreach($api->getAll() as $object) {
 				if(isset($seen[$object->id]) || !$api->isListed($object)) continue;
 				$reason = $api->getUnsupportedReason($object);
@@ -482,6 +486,7 @@ class SchemaFiles extends Wire implements CliModule {
 					$status = self::statusUnmanaged;
 				} else {
 					$status = $uid !== '' && isset($tracked[$uid]) ? self::statusMissing : self::statusUntracked;
+					if($status === self::statusMissing && $invalid) $reason = 'or its file is one that cannot be read';
 				}
 				$items[] = [
 					'kind' => $k, 'name' => $object->name, 'uid' => $uid, 'status' => $status, 'note' => $reason,
@@ -916,6 +921,22 @@ class SchemaFiles extends Wire implements CliModule {
 	}
 
 	/**
+	 * Get the schema files that cannot be read, of all kinds
+	 *
+	 * @return array Each as "directory/file.php"
+	 *
+	 */
+	protected function getInvalidFiles() {
+		$invalid = [];
+		foreach($this->kinds() as $kind => $api) {
+			foreach($this->readFiles($kind) as $file => $info) {
+				if(isset($info['error'])) $invalid[] = $api->dir() . '/' . basename($file);
+			}
+		}
+		return $invalid;
+	}
+
+	/**
 	 * Delete the templates and fields whose schema file was removed since the last sync
 	 *
 	 * Only an item that had a file when it was last synced on this installation is deleted, and
@@ -924,6 +945,8 @@ class SchemaFiles extends Wire implements CliModule {
 	 * A template is deleted only when no pages use it. A field is removed first from the
 	 * templates that have no schema file, and its values are deleted with it. A field that the
 	 * schema file of a template, a Repeater or a File field still lists is not deleted.
+	 * Nothing is deleted while any schema file cannot be read, since that file may be the
+	 * one of an item that then only looks as if its file was removed.
 	 *
 	 * @param array $options As given to apply()
 	 * @return array Results
@@ -947,6 +970,17 @@ class SchemaFiles extends Wire implements CliModule {
 		}
 
 		$missing = array_merge($groups[0], $groups[1], $groups[2]);
+
+		// a file that cannot be read may be the file of any of them, or the file that lists one of
+		// them, so nothing counts as removed and nothing is deleted while there is one
+		$invalid = count($missing) ? $this->getInvalidFiles() : [];
+		if(count($invalid)) {
+			$note = 'not deleted while a schema file cannot be read: ' . implode(', ', $invalid);
+			foreach($missing as $item) {
+				$results[] = [ 'kind' => $item['kind'], 'name' => $item['name'], 'action' => self::statusBlocked, 'note' => $note ];
+			}
+			return $results;
+		}
 
 		foreach($missing as $item) {
 
@@ -1466,13 +1500,14 @@ class SchemaFiles extends Wire implements CliModule {
 	 * Execute a CLI command
 	 *
 	 * @param array $args
+	 * @return int Exit status, see cliExit()
 	 *
 	 */
 	public function executeCli(array $args) {
 
 		if(!$this->enabled()) {
 			echo "Schema files are not enabled (\$config->schemaFiles)";
-			return;
+			return 1;
 		}
 
 		$command = (string) array_shift($args);
@@ -1501,7 +1536,7 @@ class SchemaFiles extends Wire implements CliModule {
 					$out[] = [ 'kind' => $item['kind'], 'name' => $item['name'], 'uid' => $item['uid'], 'status' => $item['status'], 'note' => $item['note'] ];
 				}
 				echo json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-				return;
+				return $this->cliExit(array_merge($items, $unknown));
 			}
 			$counts = [];
 			foreach($items as $item) {
@@ -1516,6 +1551,7 @@ class SchemaFiles extends Wire implements CliModule {
 			foreach($counts as $status => $count) $summary[] = "$count $status";
 			foreach($unknown as $result) echo sprintf('%-10s', $result['action']) . "$result[kind] $result[name] ($result[note])\n";
 			echo count($summary) ? implode(', ', $summary) : 'Nothing found';
+			return $this->cliExit(array_merge($items, $unknown));
 
 		} else if($command === 'diff') {
 			$n = 0;
@@ -1526,6 +1562,19 @@ class SchemaFiles extends Wire implements CliModule {
 			}
 			foreach($items as $item) {
 				if(!$this->named($names, $item['kind'], $item['name'])) continue;
+				$only = '';
+				if($item['status'] === self::statusNew) {
+					$only = 'file only: apply would create it';
+				} else if($item['status'] === self::statusMissing) {
+					$only = 'database only: its schema file was removed';
+				} else if($item['status'] === self::statusInvalid) {
+					$only = 'file cannot be read' . ($item['note'] !== '' ? ": $item[note]" : '');
+				}
+				if($only !== '') {
+					echo "$item[kind] $item[name] [$item[status]]\n  $only\n";
+					$n++;
+					continue;
+				}
 				if($item['fileData'] === null || $item['dbData'] === null) continue;
 				$diff = $this->getDiff($item);
 				if(!count($diff)) continue;
@@ -1536,6 +1585,7 @@ class SchemaFiles extends Wire implements CliModule {
 				$n++;
 			}
 			if(!$n) echo 'No differences';
+			return $this->cliExit($this->unknownNames($names, $items));
 
 		} else if($command === 'apply') {
 			$results = $this->apply([
@@ -1544,25 +1594,57 @@ class SchemaFiles extends Wire implements CliModule {
 				'wait' => isset($flags['wait']) ? ($flags['wait'] === true ? 30 : (int) $flags['wait']) : 0,
 			]);
 			$this->cliResults($results, 'Nothing to apply');
+			return $this->cliExit($results);
 
 		} else if($command === 'export') {
 			if(!count($names) && !isset($flags['all'])) {
 				echo 'Specify the names of fields and templates to export, or --all';
-				return;
+				return 1;
 			}
 			$results = $this->export($names);
+			$exit = $this->cliExit($results);
 			foreach($results as $key => $result) {
 				if($result['action'] === 'unchanged' && $result['note'] === '') unset($results[$key]);
 			}
 			$this->cliResults($results, 'Nothing changed');
+			return $exit;
 
 		} else if($command === 'lint') {
 			$messages = $this->lint();
 			echo count($messages) ? implode("\n", $messages) : 'No problems found';
+			return count($messages) ? 1 : 0;
 
 		} else {
 			echo "Unknown command. Use: status, diff, apply, export or lint";
+			return 1;
 		}
+	}
+
+	/**
+	 * Get the exit status for the given results or items
+	 *
+	 * - 0: Nothing needs attention.
+	 * - 1: At least one item could not be handled: its file cannot be read, it is blocked, it is
+	 *   in conflict, it was skipped because the database changed, or a name given matches nothing.
+	 * - 2: Nothing was done because another apply is running. Trying again later may succeed.
+	 *
+	 * An item that is pending, new or missing is no problem by itself, as that is what apply is for.
+	 *
+	 * @param array $results Results of apply() or export(), or items of getItems()
+	 * @return int
+	 *
+	 */
+	protected function cliExit(array $results) {
+		$problems = [ self::statusInvalid, self::statusBlocked, self::statusConflict, 'skipped' ];
+		$exit = 0;
+		foreach($results as $result) {
+			$action = isset($result['action']) ? $result['action'] : $result['status'];
+			if($action === 'locked') return 2;
+			if(in_array($action, $problems, true)) $exit = 1;
+			// in the results of apply, an item with its status for an action is one that was not applied
+			if(isset($result['action']) && $action === self::statusDrift) $exit = 1;
+		}
+		return $exit;
 	}
 
 	/**
@@ -1618,6 +1700,10 @@ class SchemaFiles extends Wire implements CliModule {
 				'               --allow-destructive allows changes that remove page data',
 				'               --allow-delete deletes the fields and templates whose file was removed',
 				'               --wait waits for another apply to finish, 30 seconds unless given',
+				'',
+				'Exit status: 0 when nothing needs attention',
+				'             1 when an item is blocked, in conflict, was skipped or its file cannot be read',
+				'             2 when another apply is running and nothing was done',
 			],
 		];
 	}

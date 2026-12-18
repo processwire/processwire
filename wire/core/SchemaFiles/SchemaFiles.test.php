@@ -45,6 +45,128 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->testTemplateDelete();
 		$this->testLock();
 		$this->testNames();
+		$this->testUnreadable();
+		$this->testPagePath();
+		$this->testCli();
+	}
+
+	/**
+	 * Output and exit status of the commands
+	 *
+	 */
+	protected function testCli() {
+		$p = $this->prefix;
+		$cli = function(array $args) {
+			ob_start();
+			$exit = $this->schema->executeCli($args);
+			return [ $exit, ob_get_clean() ];
+		};
+		$path = $this->file('cli');
+		$this->schema->file()->write($path, [ 'name' => "{$p}cli", 'type' => 'FieldtypeText', 'label' => 'CLI' ]);
+
+		list($exit, $out) = $cli([ 'diff', "{$p}cli" ]);
+		$this->check('cli: diff names an item that only has a file', [ 0, true ], [ $exit, strpos($out, "field {$p}cli [new]\n  file only") === 0 ]);
+		list($exit, $out) = $cli([ 'apply', "{$p}cli" ]);
+		$this->check('cli: apply exits with 0', [ 0, true ], [ $exit, strpos($out, 'created') === 0 ]);
+		list($exit, $out) = $cli([ 'diff', "{$p}cli" ]);
+		$this->check('cli: diff of a synced item', [ 0, 'No differences' ], [ $exit, $out ]);
+		list($exit) = $cli([ 'apply', "{$p}nosuch" ]);
+		$this->check('cli: unknown name exits with 1', 1, $exit);
+
+		$good = file_get_contents($path);
+		file_put_contents($path, "<<<<<<< HEAD\n$good");
+		list($exit, $out) = $cli([ 'diff', "{$p}cli" ]);
+		$this->check('cli: diff names a file that cannot be read', true, strpos($out, 'file cannot be read') !== false);
+		$exits = [];
+		foreach([ 'status', 'apply', 'lint' ] as $command) {
+			list($exit) = $cli([ $command ]);
+			$exits[] = $exit;
+		}
+		$this->check('cli: status, apply and lint exit with 1 while a file cannot be read', [ 1, 1, 1 ], $exits);
+		file_put_contents($path, $good);
+
+		$fp = fopen($this->schema->lockFile(), 'c');
+		flock($fp, LOCK_EX | LOCK_NB);
+		list($exit) = $cli([ 'apply' ]);
+		flock($fp, LOCK_UN);
+		fclose($fp);
+		$this->check('cli: apply exits with 2 when another apply has the lock', 2, $exit);
+		list($exit) = $cli([ 'bogus' ]);
+		$this->check('cli: unknown command exits with 1', 1, $exit);
+	}
+
+	/**
+	 * A file that cannot be read never leads to a delete
+	 *
+	 */
+	protected function testUnreadable() {
+		$fields = $this->wire()->fields;
+		$templates = $this->wire()->templates;
+		$file = $this->schema->file();
+		$p = $this->prefix;
+		$all = [ 'allowDelete' => true, 'allowDestructive' => true, 'force' => true ];
+
+		$file->write($this->file('bad_a'), [ 'name' => "{$p}bad_a", 'type' => 'FieldtypeText', 'label' => 'A' ]);
+		$file->write($this->file('bad_b'), [ 'name' => "{$p}bad_b", 'type' => 'FieldtypeText', 'label' => 'B' ]);
+		$templatePath = $this->schema->path('templates') . "{$p}bad.php";
+		$file->write($templatePath, [ 'name' => "{$p}bad", 'fields' => [ 'title', "{$p}bad_b" ] ]);
+		$this->schema->apply();
+		$this->check('unreadable: set up', [ true, true, true ], [
+			$fields->get("{$p}bad_a") instanceof Field, $fields->get("{$p}bad_b") instanceof Field, $templates->get("{$p}bad") instanceof Template,
+		]);
+
+		// as a merge leaves it
+		$good = file_get_contents($this->file('bad_a'));
+		file_put_contents($this->file('bad_a'), "<<<<<<< HEAD\n$good=======\n$good>>>>>>> other\n");
+		$results = $this->schema->apply($all + [ 'dryRun' => true ]);
+		$this->check('unreadable: dry run does not offer to delete the field of a file that cannot be read', false, strpos(json_encode($results), 'would delete'));
+		$results = $this->schema->apply($all);
+		$this->check('unreadable: its field is not deleted', [ true, false ], [ $fields->get("{$p}bad_a") instanceof Field, strpos(json_encode($results), '"deleted"') ]);
+
+		// nor is anything else while the file is in that state: it might be the file that lists the other item
+		unlink($this->file('bad_b'));
+		file_put_contents($templatePath, "<<<<<<< HEAD\n" . file_get_contents($templatePath));
+		$results = $this->schema->apply($all);
+		$this->check('unreadable: nothing else is deleted either', [ true, true, true ], [
+			$fields->get("{$p}bad_b") instanceof Field, $templates->get("{$p}bad") instanceof Template,
+			strpos($this->action($results, 'bad_b'), 'blocked: not deleted while a schema file cannot be read') === 0,
+		]);
+
+		// once the files can be read again, deletes work as before
+		file_put_contents($this->file('bad_a'), $good);
+		unlink($templatePath);
+		$results = $this->schema->apply($all);
+		$this->check('unreadable: deletes resume when every file can be read', [ true, null, null ], [
+			$fields->get("{$p}bad_a") instanceof Field, $fields->get("{$p}bad_b"), $templates->get("{$p}bad"),
+		]);
+	}
+
+	/**
+	 * A page is found by its whole path only
+	 *
+	 */
+	protected function testPagePath() {
+		$fields = $this->wire()->fields;
+		$p = $this->prefix;
+		$home = $this->wire()->pages->get('/');
+		$child = $home->children('include=all')->first();
+		$segment = $child->name;
+
+		$this->check('page path: there is a page to mistake it for', true, $child->id > 0);
+		$data = [ 'name' => "{$p}path", 'type' => 'FieldtypePage', 'label' => 'Path', 'parent_id' => "/no/such/$segment/" ];
+		$this->schema->file()->write($this->file('path'), $data);
+		$results = $this->schema->apply();
+		$this->check('page path: a path that does not exist blocks the file', [ true, null ], [
+			strpos($this->action($results, 'path'), 'blocked') === 0, $fields->get("{$p}path"),
+		]);
+		$languages = $this->wire()->languages;
+		if($languages) $languages->setDefault();
+		$data['parent_id'] = $child->path();
+		if($languages) $languages->unsetDefault();
+		$this->schema->file()->write($this->file('path'), $data);
+		$this->schema->apply();
+		$field = $fields->get("{$p}path");
+		$this->check('page path: the path of a page is found', $child->id, $field ? (int) $field->parent_id : 0);
 	}
 
 	/**

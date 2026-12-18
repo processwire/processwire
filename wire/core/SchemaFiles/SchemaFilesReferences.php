@@ -176,8 +176,10 @@ class SchemaFilesReferences extends Wire {
 			if(strpos($name, '/') !== 0) return 0;
 			$languages = $this->wire()->languages;
 			if($languages) $languages->setDefault();
-			// by path rather than by selector, which depends on the PagePaths index when that module is installed
-			$id = (int) $this->wire()->pages->getByPath($name, [ 'useHistory' => false ])->id;
+			// by path rather than by selector, which depends on the PagePaths index when that module is installed,
+			// and the whole path only: by default the last segment alone can match a page elsewhere
+			$options = [ 'useHistory' => false, 'allowPartial' => false, 'allowUrl' => false ];
+			$id = (int) $this->wire()->pages->getByPath($name, $options)->id;
 			if($languages) $languages->unsetDefault();
 			return $id;
 		}

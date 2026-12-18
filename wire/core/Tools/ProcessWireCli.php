@@ -50,6 +50,22 @@ class ProcessWireCli extends Wire {
 	protected $addCli = [];
 	
 	/**
+	 * Exit status for the process, where 0 is success
+	 * 
+	 * @var int
+	 * 
+	 */
+	protected $exitStatus = 0;
+	
+	/**
+	 * Has the shutdown function that ends the process with the exit status been added?
+	 * 
+	 * @var bool
+	 * 
+	 */
+	protected $exitStatusAdded = false;
+	
+	/**
 	 * Construct
 	 * 
 	 * @param ProcessWire $wire
@@ -143,19 +159,55 @@ class ProcessWireCli extends Wire {
 				continue;
 			}
 			try {
-				$mod->executeCli($args);
+				$status = $mod->executeCli($args);
 				echo "\n";
 				$executed[] = $mod->className();
+				if($status === false) $status = 1;
+				if(is_int($status) && $status > $this->exitStatus) $this->setExitStatus($status);
 				
 			} catch(\Exception $e) {
 				$this->trackException($e);
 				$cls = wireClassName($e); 
 				$msg = $e->getMessage() . ' (' . $e->getFile() . ":" . $e->getLine() . ')';
 				echo "\n$cls: $name: $msg\n";
+				if(!$this->exitStatus) $this->setExitStatus(1);
 			}
 		}
 		
 		return $executed;
+	}
+	
+	/**
+	 * Set the exit status that the process ends with
+	 * 
+	 * A command sets it by returning an integer from its `executeCli()` method, where 0 is success
+	 * and 1 to 255 says that something went wrong. Returning false is the same as 1, and returning 
+	 * nothing is success. When a command throws an exception the exit status is 1.
+	 * 
+	 * @param int $status 0 for success, or 1 to 255
+	 * @since 3.0.279
+	 * 
+	 */
+	public function setExitStatus($status) {
+		$this->exitStatus = max(0, min(255, (int) $status));
+		if($this->exitStatusAdded || !$this->exitStatus) return;
+		$this->exitStatusAdded = true;
+		// the request goes on to finish as usual after a command has run, so the status is given 
+		// at shutdown. This function is added late and so runs after those already registered. 
+		register_shutdown_function(function() {
+			if($this->exitStatus) exit($this->exitStatus);
+		});
+	}
+	
+	/**
+	 * Get the exit status that the process ends with
+	 * 
+	 * @return int
+	 * @since 3.0.279
+	 * 
+	 */
+	public function getExitStatus() {
+		return $this->exitStatus;
 	}
 	
 	/**
