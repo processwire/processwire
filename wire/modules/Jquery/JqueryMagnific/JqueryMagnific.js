@@ -1110,9 +1110,14 @@ $.magnificPopup.registerModule(AJAX_NS, {
 
 /*>>image*/
 var _imgInterval,
+	_encodeTitle = function(title) {
+		// ProcessWire: a title from item data or an element attribute is text, so it is entity encoded
+		// before being used as the caption markup. For markup in a title, use a function for titleSrc.
+		return $('<div></div>').text('' + title).html();
+	},
 	_getTitle = function(item) {
 		if(item.data && item.data.title !== undefined) 
-			return item.data.title;
+			return _encodeTitle(item.data.title);
 
 		var src = mfp.st.image.titleSrc;
 
@@ -1120,7 +1125,7 @@ var _imgInterval,
 			if(typeof src === 'function') {
 				return src.call(mfp, item);
 			} else if(item.el) {
-				return item.el.attr(src) || '';
+				return _encodeTitle(item.el.attr(src) || '');
 			}
 		}
 		return '';
