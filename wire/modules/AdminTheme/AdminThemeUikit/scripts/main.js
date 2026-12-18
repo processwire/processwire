@@ -858,8 +858,12 @@ var ProcessWireAdminTheme = {
 	 */
 	setupTooltips: function() {
 		$('.tooltip, .pw-tooltip').each(function() {
-			$(this).removeClass('tooltip pw-tooltip');
-			UIkit.tooltip($(this));
+			var $a = $(this);
+			var title = $a.attr('title');
+			// a title attribute is text and Uikit uses it as the tooltip markup, so entity encode it
+			if(title) $a.attr('title', $('<div></div>').text(title).html());
+			$a.removeClass('tooltip pw-tooltip');
+			UIkit.tooltip($a);
 		});
 	},
 
