@@ -380,7 +380,8 @@ class ProcessLanguage extends ProcessPageType {
 		$path = $language->$fieldName->path();
 		$files = array();
 		
-		if($textdomain) {
+		if($textdomain && $csv) {
+			// CSV for one textdomain, identified by the source file that it translates
 			$file = $language->translator->textdomainToFilename($textdomain);
 			if($file) {
 				$files[] = $file;
@@ -388,6 +389,10 @@ class ProcessLanguage extends ProcessPageType {
 			} else {
 				$textdomain = '';
 			}
+		} else if($textdomain) {
+			// ZIP contains translation files only, never the source file
+			$file = $language->$fieldName->getFile("$textdomain.json");
+			if($file) $files[] = $file->filename;
 		}
 	
 		if(!count($files)) {
