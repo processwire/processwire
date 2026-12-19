@@ -760,6 +760,7 @@ class ProcessLogin extends Process implements ConfigurableModule {
 		$this->nameField->attr('id+name', 'login_name'); 
 		$this->nameField->attr('class', $this->className() . 'Name');
 		$this->nameField->addClass('InputfieldFocusFirst');
+		$this->nameField->attr('autocomplete', 'username'); // also correct for email login
 		$this->nameField->collapsed = Inputfield::collapsedNever;
 		$this->nameField->skipLabel = $this->skipLabel;
 		if($this->skipLabel) $this->nameField->attr('placeholder', $nameInputLabel);
@@ -769,6 +770,7 @@ class ProcessLogin extends Process implements ConfigurableModule {
 		$this->passField->attr('id+name', 'login_pass'); 
 		$this->passField->attr('type', 'password'); 
 		$this->passField->attr('class', $this->className() . 'Pass');
+		$this->passField->attr('autocomplete', 'current-password');
 		$this->passField->collapsed = Inputfield::collapsedNever;
 		$this->passField->skipLabel = $this->skipLabel;
 		if($this->skipLabel) $this->passField->attr('placeholder', $this->labels('password'));
