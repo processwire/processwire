@@ -1386,7 +1386,23 @@ class FieldtypePage extends FieldtypeMulti implements Module, ConfigurableModule
 		$table2 = "_fieldtypepage" . (++$n);
 		$subfield = $database->escapeCol($subfield);
 		$bindKey = $query->bindValueGetKey($value);
-		$query->join("pages AS $table2 ON $table2.$subfield$operator$bindKey");
+		$join = "pages AS $table2 ON $table2.$subfield$operator$bindKey";
+		// referenced pages are matched within the include mode of the calling find
+		$includeMode = 'hidden';
+		if($query->pageFinder) {
+			$pfo = $query->pageFinder->getOptions();
+			if(!empty($pfo['findAll'])) {
+				$includeMode = 'all';
+			} else if($query->pageFinder->includeMode) {
+				$includeMode = $query->pageFinder->includeMode;
+			}
+		}
+		if($includeMode === 'hidden') {
+			$join .= " AND $table2.status<" . Page::statusUnpublished;
+		} else if($includeMode === 'unpublished') {
+			$join .= " AND $table2.status<" . Page::statusTrash;
+		}
+		$query->join($join);
 		$query->where("($table.data=$table2.id)");
 
 		return true; 
