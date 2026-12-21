@@ -246,6 +246,15 @@ class WireTest_ProcessPageLister extends WireTest {
 			$this->check('named grouped fields retain context protection', 1, $lister->countForTest("$base, choice@$contextName%=SYNTHETIC-LISTER-MARKER"));
 			$this->check('field tag filters cannot bypass context checks', 1, $lister->countForTest("$base, {$name}_tag%=SYNTHETIC-LISTER-MARKER"));
 			$this->check('sorting cannot use restricted contexts', 1, $lister->countForTest("$base, sort=$contextName"));
+			// a Fieldtype name refers to all fields of that type, so it gets the checks of each of them
+			$typeFields = "$normal|$global|$contextName";
+			$this->check('Fieldtype name filter gets the checks of the fields it refers to', $lister->idsForTest("$base, $typeFields%=SYNTHETIC-LISTER-MARKER"), $lister->idsForTest("$base, FieldtypeText.extends%=SYNTHETIC-LISTER-MARKER"));
+			$this->check('Fieldtype name sorting gets the checks of the fields it refers to', $lister->idsForTest("$base, sort=$global, sort=$contextName"), $lister->idsForTest("$base, sort=FieldtypeText"));
+			$this->check('Fieldtype name in a custom filter gets the same checks', $lister->idsForTest("$base, $typeFields%=SYNTHETIC-LISTER-MARKER"), $lister->idsForTest("$base, _custom=\"FieldtypeText.extends%=SYNTHETIC-LISTER-MARKER\""));
+			// OR-groups from filters are kept separate from those of the initSelector
+			$grouped = $lister->configuredSelectorForTest('choice=(id>0), (id>1)', "$base, choice=(id=1), (id=2)");
+			$this->check('filter OR-groups do not join initSelector OR-groups', true, 
+				strpos($grouped, 'lister_filter_choice=(id>0)') !== false && strpos($grouped, 'lister_filter=(id>1)') !== false && strpos($grouped, ', choice=(id>0)') === false);
 			// _custom values are selector strings that PageFinder adds to the selector, so they get the same checks
 			$this->check('custom filter retains permitted pages', 2, $lister->countForTest("$base, _custom=\"$normal%=SYNTHETIC-LISTER-MARKER\""));
 			foreach(array('SYNTHETIC-LISTER-MARKER', 'SYNTHETIC-ABSENT') as $value) {

@@ -965,6 +965,7 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 	public function ___getSelector($limit = null) {
 
 		$selector = $this->sessionGet('selector');
+		if($selector) $selector = $this->renameSelectorOrGroups($selector);
 		if(!$selector) $selector = $this->initSelector; 
 		if($this->initSelector && strpos($selector, $this->initSelector) === false) {
 			$selector = "$this->initSelector, $selector";
@@ -1014,6 +1015,34 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 		$selector = $this->validateSelector($selector);
 
 		return $selector; 
+	}
+
+	/**
+	 * Rename OR-groups in the filters selector so that they are separate from those Lister adds
+	 * 
+	 * OR-groups having the same name are one condition. Those in the filters selector get their own
+	 * names so that they cannot join an OR-group from the initSelector, or one added by Lister or a hook.
+	 * 
+	 * @param string $selector Selector from filters, without the initSelector
+	 * @return string
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function renameSelectorOrGroups($selector) {
+		if(strpos($selector, '(') === false || $this->wire()->user->isSuperuser()) return $selector;
+		try {
+			$selectors = $this->wire(new Selectors($selector)); /** @var Selectors $selectors */
+		} catch(\Exception $e) {
+			return $selector; // invalid selector will be reported when it is used
+		}
+		$changed = false;
+		foreach($selectors as $s) {
+			if($s->quote !== '(' || $s->group) continue;
+			$name = preg_replace('/[^_a-zA-Z0-9]+/', '_', (string) $s->getField('string'));
+			$s->field = 'lister_filter' . (strlen($name) ? "_$name" : '');
+			$changed = true;
+		}
+		return $changed ? (string) $selectors : $selector;
 	}
 
 	/**
@@ -1276,6 +1305,7 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 		$fields = $this->wire()->fields;
 		$denied = array();
 		$tags = null;
+		$fieldtypes = null;
 		foreach($selectors as $selector) {
 			// Match PageFinder: a truthy group means the outer field is the condition,
 			// and a parenthesized value is literal rather than another selector.
@@ -1304,6 +1334,22 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 					$field = $fields->get($part);
 					if($field) {
 						$partFields = array($field);
+					} else if($index === 0 && stripos($part, 'Fieldtype') === 0) {
+						// Match PageFinder: a Fieldtype name refers to the fields using that type. Types that 
+						// extend it are included here whether or not the "extends" keyword is present.
+						if($fieldtypes === null) $fieldtypes = $this->wire()->fieldtypes;
+						$partFields = array();
+						$types = array();
+						$typeNames = $this->wire()->languages ? array($part, "{$part}Language") : array($part);
+						foreach($typeNames as $typeName) {
+							$type = $fieldtypes->get($typeName);
+							if($type) $types[] = $type;
+						}
+						foreach($types as $type) {
+							foreach($fields as $field) {
+								if(wireInstanceOf($field->type, $type)) $partFields[$field->name] = $field;
+							}
+						}
 					} else {
 						if($fields->isNative($part)) continue;
 						if($tags === null) $tags = $fields->getTags(true);
