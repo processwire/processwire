@@ -364,7 +364,8 @@ class CommentNotifications extends Wire {
 		
 		$info['valid'] = true; // all required vars are present
 		
-		$comment = $fieldtype->getCommentByCode($page, $field, $code);
+		// approval codes are 128 characters, anything shorter would be looked up as a subscriber code
+		$comment = strlen($code) > 100 ? $fieldtype->getCommentByCode($page, $field, $code) : null;
 		if(!$comment) {
 			$info['message'] = "Invalid comment code or code has already been used";
 			return $info;
