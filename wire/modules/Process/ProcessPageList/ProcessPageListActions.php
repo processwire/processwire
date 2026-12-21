@@ -223,7 +223,8 @@ class ProcessPageListActions extends Wire {
 		$trashIcon = wireIconMarkup('trash-o') . '&nbsp;';
 		if($trashable && !$user->isSuperuser()) {
 			// do not allow non-superuser ability to trash branches of pages, only individual pages
-			if($page->numChildren(1) > 0) $trashable = false;
+			// the count includes children the user may not have access to
+			if($page->numChildren > 0) $trashable = false;
 		}
 		if($trashable) {
 			$extras['trash'] = array(
