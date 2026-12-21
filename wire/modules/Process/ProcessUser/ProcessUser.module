@@ -44,7 +44,9 @@ class ProcessUser extends ProcessPageType {
 	 * 
 	 */
 	public function init() {
-		$this->wire()->pages->addHookBefore('save', $this, 'hookPageSave');
+		$pages = $this->wire()->pages;
+		$pages->addHookBefore('save', $this, 'hookPageSave');
+		$pages->addHookBefore('saveField', $this, 'hookPageSaveField');
 		parent::init();
 		
 		if($this->lister) {
@@ -503,6 +505,22 @@ class ProcessUser extends ProcessPageType {
 			$this->checkSaveRoles($user, $page);
 			$this->checkSaveUserAdminAll($user, $page);
 		}
+	}
+
+	/**
+	 * Hook before Pages::saveField()
+	 * 
+	 * Applies the same checks as the Pages::save() hook when just the roles field of a user is saved.
+	 * 
+	 * @param HookEvent $event
+	 * @since 3.0.279
+	 * 
+	 */
+	public function hookPageSaveField(HookEvent $event) {
+		$field = $event->arguments(1);
+		if(!$field instanceof Field) $field = $this->wire()->fields->get($field);
+		if(!$field || $field->name !== 'roles') return;
+		$this->hookPageSave($event);
 	}
 
 	/**
