@@ -151,7 +151,9 @@ class ProcessProfile extends Process implements ConfigurableModule, WirePageEdit
 		foreach($user->fields as $field) {
 			/** @var Field $field */
 			if($field->name == 'roles' || !in_array($field->name, $this->profileFields)) continue;
-			if($fieldName && $field->name !== $fieldName) continue;
+			// when saving a single field, the password field is still consulted for its requireOld setting
+			$skip = $fieldName && $field->name !== $fieldName;
+			if($skip && $field->name !== 'pass') continue;
 			$field = $user->fields->getFieldContext($field);
 			$inputfield = $field->getInputfield($user);
 			if(!$inputfield) continue;
@@ -189,7 +191,7 @@ class ProcessProfile extends Process implements ConfigurableModule, WirePageEdit
 				}
 			}
 			
-			$fieldset->add($inputfield); 
+			if(!$skip) $fieldset->add($inputfield); 
 		}
 	
 		/** @var InputfieldHidden $f */
