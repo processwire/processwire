@@ -1079,6 +1079,10 @@ class ProcessField extends Process implements ConfigurableModule {
 		$fieldgroups = $this->wire()->fieldgroups;
 		
 		$isPost = $input->requestMethod('POST');
+		
+		// validate request token before building the form, since Fieldtype and
+		// Inputfield configuration may act on posted values while being built
+		if($isPost) $session->CSRF->validate();
 
 		// optional context fieldgroup
 		$fieldgroup_id = (int) $input->post('fieldgroup_id');
