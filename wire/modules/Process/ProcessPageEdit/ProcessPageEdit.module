@@ -2780,6 +2780,26 @@ class ProcessPageEdit extends Process implements WirePageEditor, ConfigurableMod
 	}
 
 	/**
+	 * Does the current user have permission to delete all pages below the given one?
+	 * 
+	 * Trashing or deleting a page also applies to the pages below it, so this confirms the user
+	 * has edit and delete permission to those as well. Locked status is not considered here. 
+	 * 
+	 * @param Page $page
+	 * @return bool
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function deleteableDescendants(Page $page) {
+		$user = $this->user;
+		if($user->isSuperuser() || !$page->numChildren) return true;
+		foreach($this->pages->findMany("has_parent=$page->id, include=all") as $item) {
+			if(!$item->editable() || !$user->hasPermission('page-delete', $item)) return false;
+		}
+		return true;
+	}
+
+	/**
 	 * Process a delete page request, moving the page to the trash if applicable
 	 * 
 	 * @return bool
@@ -2792,6 +2812,11 @@ class ProcessPageEdit extends Process implements WirePageEditor, ConfigurableMod
 		if(!$page->trashable(true)) {
 			$this->error($this->_('This page is not deleteable')); 
 			return false; 
+		}
+		
+		if(!$this->deleteableDescendants($page)) {
+			$this->error($this->_('This page has pages below it that you do not have permission to delete')); 
+			return false;
 		}
 
 		$redirectUrl = $this->config->urls->admin . "page/?open={$this->parent->id}";
