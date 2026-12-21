@@ -638,7 +638,14 @@ class PagePermissions extends WireData implements Module {
 			if($of) $page->of(false); // false so that temp files are considered 
 			$pagefile = $page->hasFile($basename, array('getPagefile' => true));
 			if($of) $page->of(true);
-			if(!$pagefile) return $this->imageFileViewable($page, $basename);
+			if(!$pagefile) {
+				$viewable = $this->imageFileViewable($page, $basename);
+				if($viewable !== null) return $viewable;
+				// file is not known by this name: when the file system is not case sensitive, the 
+				// name may refer to a file that is known by a name with different case
+				$name = $this->getFileBasename($page, $basename);
+				return $name === $basename ? null : $this->fileViewable($page, $name);
+			}
 		}
 		$field = $pagefile->field;
 		if(!$field) return null;
@@ -649,6 +656,29 @@ class PagePermissions extends WireData implements Module {
 			return $this->fieldEditable($page, $field);
 		}
 		return $this->fieldViewable($page, $field, false);
+	}
+
+	/**
+	 * Get the basename of a page's file as it is named in the page's files directory
+	 * 
+	 * Returns the given basename, unless the file system matched it to a file having a name 
+	 * that differs by case, in which case the name of that file is returned. 
+	 * 
+	 * @param Page $page
+	 * @param string $basename
+	 * @return string
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function getFileBasename(Page $page, $basename) {
+		$pathname = PagefilesManager::hasFile($page, $basename, true);
+		if(!$pathname) return $basename;
+		$names = scandir(dirname($pathname));
+		if(!$names || in_array($basename, $names, true)) return $basename;
+		foreach($names as $name) {
+			if(strcasecmp($name, $basename) === 0) return $name;
+		}
+		return $basename;
 	}
 
 	/**

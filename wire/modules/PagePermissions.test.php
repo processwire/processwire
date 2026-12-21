@@ -98,6 +98,15 @@ class WireTest_PagePermissions extends WireTest {
 			$images['permitted']->isTemp(true);
 			$this->check('guest cannot access a variation of a temporary image', false, $request->allowsForTest($page, $guest, $files['permitted']['variation']));
 			$images['permitted']->isTemp(false);
+			$upper = strtoupper($files['hidden']['original']);
+			if($upper !== $files['hidden']['original'] && is_file($page->filesPath() . $upper)) {
+				// file system is not case sensitive, so a name with different case refers to the same file
+				foreach(array('original', 'variation') as $kind) {
+					$this->check("guest cannot access a restricted $kind by a name with different case", false, $request->allowsForTest($page, $guest, strtoupper($files['hidden'][$kind])));
+					$this->check("guest can access a permitted $kind by a name with different case", true, $request->allowsForTest($page, $guest, strtoupper($files['permitted'][$kind])));
+				}
+				$this->check('unrecognized files remain undecided by a name with different case', null, $page->viewable(strtoupper($unknown)));
+			}
 
 			// Short WebP names omit source extensions, so multiple fields can claim the same file.
 			$wire->users->setCurrentUser($superuser);
