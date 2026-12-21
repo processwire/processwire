@@ -838,7 +838,10 @@ class PagesEditor extends Wire {
 			$this->pages->savedPageOrField($page, $changes);
 			if($triggerAddedPage) $this->pages->added($triggerAddedPage);
 			if($page->namePrevious && $page->namePrevious != $page->name) $this->pages->renamed($page);
-			if($page->parentPrevious) $this->pages->moved($page);
+			if($page->parentPrevious) {
+				$this->pages->moved($page);
+				if($page->numChildren) $this->movedCheckFilesPaths($page);
+			}
 			if($page->templatePrevious) $this->pages->templateChanged($page);
 			if(in_array('status', $changes)) $this->pages->statusChanged($page);
 		}
@@ -853,6 +856,39 @@ class PagesEditor extends Wire {
 		return true;
 	}
 	
+	/**
+	 * Check files paths for pages below one that has moved to a new parent
+	 * 
+	 * A move (including to or from the trash) can change whether the pages below it are public, 
+	 * and thus whether their files belong in a secure path. This applies that now for those having 
+	 * files, rather than the next time each of them is loaded and its files path is used.
+	 * 
+	 * @param Page $page Page that was moved
+	 * @since 3.0.279 dev, 3.0.262 master
+	 * 
+	 */
+	protected function movedCheckFilesPaths(Page $page) {
+		$config = $this->wire()->config;
+		$secure = (bool) $config->pagefileSecure;
+		if(!$secure) {
+			foreach($this->wire()->templates as $template) {
+				if($template->pagefileSecure) $secure = true;
+				if($secure) break;
+			}
+		}
+		if(!$secure) return;
+		$path = $config->paths->files;
+		$prefix = $config->pagefileSecurePathPrefix;
+		if(!strlen($prefix)) $prefix = PagefilesManager::defaultSecurePathPrefix;
+		$extended = (bool) $config->pagefileExtendedPaths;
+		foreach($this->pages->findIDs("has_parent=$page->id, include=all") as $id) {
+			// skip pages without a files directory, unless extended paths are in use
+			if(!$extended && !is_dir("$path$id") && !is_dir("$path$prefix$id")) continue;
+			$item = $this->pages->get((int) $id);
+			if($item->id) PagefilesManager::_path($item);
+		}
+	}
+
 	/**
 	 * TBD Identify if parent changed and call saveParentsTable() where appropriate
 	 *
