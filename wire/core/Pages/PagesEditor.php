@@ -1035,6 +1035,7 @@ class PagesEditor extends Wire {
 			if($page->parentPrevious && in_array('parent', $changes)) {
 				$this->pages->moved($page);
 				$logHooks[] = "moved";
+				if($page->numChildren) $this->movedCheckFilesPaths($page);
 			}
 			if($page->templatePrevious && in_array('template', $changes)) {
 				$this->pages->templateChanged($page);
@@ -1060,6 +1061,39 @@ class PagesEditor extends Wire {
 		$this->pages->debugLog('save', $page, true);
 
 		return true;
+	}
+
+	/**
+	 * Check files paths for pages below one that has moved to a new parent
+	 * 
+	 * A move (including to or from the trash) can change whether the pages below it are public, 
+	 * and thus whether their files belong in a secure path. This applies that now for those having 
+	 * files, rather than the next time each of them is loaded and its files path is used.
+	 * 
+	 * @param Page $page Page that was moved
+	 * @since 3.0.279
+	 * 
+	 */
+	protected function movedCheckFilesPaths(Page $page) {
+		$config = $this->wire()->config;
+		$secure = (bool) $config->pagefileSecure;
+		if(!$secure) {
+			foreach($this->wire()->templates as $template) {
+				if($template->pagefileSecure) $secure = true;
+				if($secure) break;
+			}
+		}
+		if(!$secure) return;
+		$path = $config->paths->files;
+		$prefix = $config->pagefileSecurePathPrefix;
+		if(!strlen($prefix)) $prefix = PagefilesManager::defaultSecurePathPrefix;
+		$extended = (bool) $config->pagefileExtendedPaths;
+		foreach($this->pages->findIDs("has_parent=$page->id, include=all") as $id) {
+			// skip pages without a files directory, unless extended paths are in use
+			if(!$extended && !is_dir("$path$id") && !is_dir("$path$prefix$id")) continue;
+			$item = $this->pages->get((int) $id);
+			if($item->id) PagefilesManager::_path($item);
+		}
 	}
 
 	/**
