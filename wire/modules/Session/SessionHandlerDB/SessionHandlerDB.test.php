@@ -292,7 +292,8 @@ class WireTest_SessionHandlerDB extends WireTest {
 	protected function testUpgrade() {
 		$database = $this->wire()->database;
 		$table = WireTest_SessionHandlerDBHandler::dbTableName;
-		$data = 'x|O:15:"ProcessWire\\Foo":0:{}y|s:7:"Zoë 😀";';
+		// no emoji here, as the version 6 table can't store one when $config->dbCharset is 3-byte utf8
+		$data = 'x|O:15:"ProcessWire\\Foo":0:{}y|s:4:"Zoë";';
 		$id = $this->newId();
 		$query = $database->prepare("INSERT INTO `$table` (id, user_id, pages_id, data) VALUES(:id, 41, 1, :data)");
 		$query->execute([':id' => $id, ':data' => $data]);
