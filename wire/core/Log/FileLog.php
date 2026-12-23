@@ -725,11 +725,11 @@ class FileLog extends Wire {
 		$files = $this->wire()->files;
 
 		if($cnt) {
-			$files->unlink($filename, true);
-			$files->rename("$filename.new", $filename, true);
+			$files->unlink($filename, $this->path);
+			$files->rename("$filename.new", $filename, $this->path);
 			$files->chmod($filename);
 		} else {
-			$files->unlink("$filename.new", true);
+			$files->unlink("$filename.new", $this->path);
 		}
 
 		flock($fpr, LOCK_UN); // release lock only after rename is complete
@@ -759,8 +759,8 @@ class FileLog extends Wire {
 			));
 			if(file_exists($toFile)) {
 				$files = $this->wire()->files;
-				$files->unlink($this->logFilename, true);
-				$files->rename($toFile, $this->logFilename, true);
+				$files->unlink($this->logFilename, $this->path);
+				$files->rename($toFile, $this->logFilename, $this->path);
 				return $qty;
 			}
 			return 0;
@@ -779,7 +779,7 @@ class FileLog extends Wire {
 		$lockFp = $this->lockLogFile();
 		if(!$lockFp) return false;
 		try {
-			return $this->wire()->files->unlink($this->logFilename, true);
+			return $this->wire()->files->unlink($this->logFilename, $this->path);
 		} finally {
 			$this->unlockLogFile($lockFp);
 		}
