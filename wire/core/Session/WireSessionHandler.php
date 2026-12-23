@@ -21,7 +21,9 @@ abstract class WireSessionHandler extends WireData implements Module {
 	public function wired() {
 		if(!$this->sessionExists()) {
 			$this->addHookBefore('Session::init', $this, 'hookSessionInit');
-			register_shutdown_function('session_write_close');
+			// closes the session after all other shutdown functions, so that they can still change it,
+			// as with PHP's file sessions (session_write_close here would run before them)
+			register_shutdown_function('session_register_shutdown');
 		}
 	}
 
