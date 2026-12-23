@@ -42,6 +42,14 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	protected $database; 
 
 	/**
+	 * Additional database connection, used only while $database has a transaction open
+	 *
+	 * @var WireDatabasePDO|null
+	 *
+	 */
+	protected $separateDatabase = null;
+
+	/**
 	 * Construct
 	 *
 	 */
@@ -50,7 +58,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$this->set('useIP', 0); // track IP address?
 		$this->set('useUA', 0); // track user agent?
 		$this->set('noPS', 0); // disallow parallel sessions per user
-		$this->set('lockSeconds', 50); // max number of seconds to wait to obtain DB row lock
+		$this->set('lockSeconds', 120); // max number of seconds to wait to obtain DB row lock
 		$this->set('retrySeconds', 30); // seconds after which to retry on a lock fail
 	}
 	
@@ -80,9 +88,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function validateId($id) {
 		$table = static::dbTableName;
-		$query = $this->database->prepare("SELECT 1 FROM `$table` WHERE id=(:id)");
-		$query->bindValue(':id', $id, \PDO::PARAM_STR);
-		$this->database->execute($query);
+		$query = $this->executeQuery($this->sessionDatabase(), "SELECT 1 FROM `$table` WHERE id=(:id)", array(':id' => $id));
 		$exists = $query->fetchColumn() !== false;
 		$query->closeCursor();
 		return $exists;
@@ -98,15 +104,8 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	public function read($id) {
 		
 		$table = static::dbTableName; 
-		$database = $this->database;
 		$data = '';
-		
-		// seconds are not a bound parameter because the PostgreSQL translation of GET_LOCK() omits them
-		$query = $database->prepare('SELECT GET_LOCK(:id, ' . (int) $this->lockSeconds . ')');
-		$query->bindValue(':id', $this->lockName($id));
-		$database->execute($query);
-		$locked = $query->fetchColumn();
-		$query->closeCursor();
+		$locked = $this->lock($id);
 	
 		if(!$locked) {
 			$this->wire()->shutdown->setFatalErrorResponse(array(
@@ -123,9 +122,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 			throw new WireException("Unable to obtain lock for session: $reason (retry in {$this->retrySeconds}s)", 429);
 		}
 		
-		$query = $database->prepare("SELECT data FROM `$table` WHERE id=(:id)");
-		$query->bindValue(':id', $id);
-		$database->execute($query);
+		$query = $this->executeQuery($this->sessionDatabase(), "SELECT data FROM `$table` WHERE id=(:id)", array(':id' => $id));
 		$value = $query->fetchColumn();
 
 		if($value !== false) {
@@ -147,7 +144,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function write($id, $data) {
 		$table = static::dbTableName;
-		$database = $this->database;
+		$database = $this->sessionDatabase();
 		$user = $this->wire()->user;
 		$page = $this->wire()->page;
 		$user_id = $user && $user->id ? (int) $user->id : 0; 
@@ -187,32 +184,125 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$sql = $database->dialect()->upsert($table, $columns, $updates, array('conflict' => array('id')));
 		
 		try {
-			$query = $database->prepare($sql);
-			foreach($binds as $key => $value) {
-				if($key === ':data') {
-					$type = $database->dialect()->name() === 'mysql' ? \PDO::PARAM_LOB : \PDO::PARAM_STR;
-				} else {
-					$type = is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR;
-				}
-				$query->bindValue($key, $value, $type);
-			}
-			$result = $database->execute($query, false) ? true : false;
-			$query->closeCursor();
+			$this->executeQuery($database, $sql, $binds)->closeCursor();
+			$result = true;
 		} catch(\Exception $e) {
 			$result = false;
 			$this->trackException($e);
 		}
 		
+		$this->releaseLock($id);
+		
+		return $result; 
+	}
+
+	/**
+	 * Obtain the lock for a session, waiting up to lockSeconds for another request that has it
+	 *
+	 * @param string $id Session ID
+	 * @return int|string|null 1 if obtained, 0 if timed out, or null on database error
+	 *
+	 */
+	protected function lock($id) {
+		$binds = array(':id' => $this->lockName($id));
+		$stopTime = microtime(true) + $this->lockSeconds;
+		do {
+			// seconds are not a bound parameter because the PostgreSQL translation of GET_LOCK() omits them
+			$seconds = max(0, (int) ceil($stopTime - microtime(true)));
+			$query = $this->executeQuery($this->database, "SELECT GET_LOCK(:id, $seconds)", $binds);
+			$locked = $query->fetchColumn();
+			$query->closeCursor();
+			if($locked || $locked === null || microtime(true) >= $stopTime) break;
+			// PostgreSQL does not wait in GET_LOCK(), so wait here
+			usleep(100000);
+		} while(true);
+		return $locked;
+	}
+
+	/**
+	 * Release the lock for a session
+	 *
+	 * @param string $id Session ID
+	 *
+	 */
+	protected function releaseLock($id) {
 		try {
-			$query = $database->prepare("DO RELEASE_LOCK(:id)");
+			$query = $this->database->prepare("DO RELEASE_LOCK(:id)");
 			$query->bindValue(':id', $this->lockName($id), \PDO::PARAM_STR);
-			$database->execute($query, false);
+			$this->database->execute($query, false);
 			$query->closeCursor();
 		} catch(\Exception $e) {
 			$this->trackException($e);
 		}
-		
-		return $result; 
+	}
+
+	/**
+	 * Get the database connection to use for the sessions table
+	 *
+	 * While a transaction is open this is a separate connection. Otherwise a rollback (including the one
+	 * when a request ends with its transaction still open) would undo changes to the session, and reads
+	 * could return data from when the transaction began. Locks always use the main connection.
+	 *
+	 * @return WireDatabasePDO
+	 *
+	 */
+	protected function sessionDatabase() {
+		$database = $this->database;
+		if(!$database->inTransaction()) return $database;
+		// SQLite allows only one connection to write at a time, so another one would fail
+		if($database->dialect()->name() === 'sqlite') return $database;
+		if($this->separateDatabase === null) {
+			try {
+				$config = clone $this->wire()->config;
+				$config->dbReader = array();
+				$options = is_array($config->dbOptions) ? $config->dbOptions : array();
+				$options[\PDO::ATTR_PERSISTENT] = false; // a persistent connection could be the same one
+				$config->dbOptions = $options;
+				$separate = WireDatabasePDO::getInstance($config);
+				$separate->pdo(); // connect now, so that we can fall back if not possible
+				$this->separateDatabase = $separate;
+			} catch(\Exception $e) {
+				$this->trackException($e);
+				return $database;
+			}
+		}
+		return $this->separateDatabase;
+	}
+
+	/**
+	 * Prepare and execute a query, reconnecting to try once more if the connection was lost
+	 *
+	 * A connection can be lost while a request does other work, i.e. when idle for MySQL's wait_timeout.
+	 *
+	 * @param WireDatabasePDO $database
+	 * @param string $sql
+	 * @param array $binds Values indexed by parameter name
+	 * @return \PDOStatement
+	 * @throws \PDOException
+	 *
+	 */
+	protected function executeQuery(WireDatabasePDO $database, $sql, array $binds) {
+		$isMySQL = $database->dialect()->name() === 'mysql';
+		// reconnecting would discard an open transaction, which is for its owner to handle
+		// (check this first, as PostgreSQL's driver says a lost connection is in a transaction)
+		$retry = !$database->inTransaction();
+		while(true) {
+			try {
+				$query = $database->prepare($sql);
+				foreach($binds as $name => $value) {
+					$type = is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR;
+					if($name === ':data' && $isMySQL) $type = \PDO::PARAM_LOB; // bytes rather than text
+					$query->bindValue($name, $value, $type);
+				}
+				$database->execute($query);
+				return $query;
+			} catch(\PDOException $e) {
+				$lost = in_array($database->dialect()->getRetryableErrorType($e), array('gone-away', 'comm-failure'));
+				if(!$retry || !$lost) throw $e;
+				$retry = false;
+				$database->closeConnection();
+			}
+		}
 	}
 
 	/**
@@ -300,9 +390,8 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	public function destroy($id) {
 		$config = $this->wire()->config;
 		$table = static::dbTableName;
-		$database = $this->database;
-		$query = $database->prepare("DELETE FROM `$table` WHERE id=(:id)"); 
-		$query->execute(array(":id" => $id));
+		$this->executeQuery($this->sessionDatabase(), "DELETE FROM `$table` WHERE id=(:id)", array(':id' => $id))->closeCursor();
+		$this->releaseLock($id);
 		if(headers_sent()) return true; // too late to remove the cookie
 		$secure = $config->sessionCookieSecure ? (bool) $config->https : false;
 		$expires = time() - 42000;
@@ -606,10 +695,8 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		/** @var User $user */
 		$user = $event->arguments(0);
 		$table = static::dbTableName;
-		$query = $this->database->prepare("DELETE FROM `$table` WHERE user_id=:user_id AND id!=(:id)");
-		$query->bindValue(':id', session_id()); 
-		$query->bindValue(':user_id', $user->id, \PDO::PARAM_INT);  
-		$query->execute();
+		$sql = "DELETE FROM `$table` WHERE user_id=:user_id AND id!=(:id)";
+		$query = $this->executeQuery($this->sessionDatabase(), $sql, array(':id' => session_id(), ':user_id' => (int) $user->id));
 		$n = $query->rowCount();
 		if($n) $this->message(sprintf(
 			$this->_('Previous login session for “%s” has been removed/logged-out.'), 

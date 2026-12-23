@@ -12,6 +12,9 @@ class WireTest_SessionHandlerDB extends WireTest {
 	/** @var SessionHandlerDB */
 	protected $handler;
 
+	/** @var array Pipes of the process started by holdLock() */
+	protected $pipes = [];
+
 	public function init() {
 		if(!class_exists(__NAMESPACE__ . "\\SessionHandlerDB", false)) {
 			require_once($this->wire()->config->paths->modules . 'Session/SessionHandlerDB/SessionHandlerDB.module');
@@ -27,6 +30,10 @@ class WireTest_SessionHandlerDB extends WireTest {
 			$this->testStorage('installed');
 			$this->testUserAgent();
 			$this->testDestroyAfterOutput();
+			$this->testLockWait();
+			$this->testDestroyReleasesLock();
+			$this->testTransaction();
+			$this->testLostConnection();
 			$this->dropTable();
 			$this->createVersion6Table();
 			$this->testUpgrade();
@@ -124,6 +131,158 @@ class WireTest_SessionHandlerDB extends WireTest {
 		}
 		$this->check('Destroy after output has no warnings', [], $warnings);
 		$this->check('Destroyed session does not exist', false, $this->handler->validateId($id));
+	}
+
+	/**
+	 * A request waits for another that has the same session open, as with file sessions
+	 *
+	 */
+	protected function testLockWait() {
+		$id = $this->newId();
+		$this->handler->write($id, 'x|i:1;');
+
+		$handler = $this->newHandler();
+		$handler->lockSeconds = 20;
+		$process = $this->holdLock($id, 1.5);
+		if(!$process) return;
+		$timer = microtime(true);
+		try {
+			$data = $handler->read($id);
+			$handler->unlock($id);
+		} catch(WireException $e) {
+			$data = $e->getMessage();
+		}
+		$elapsed = microtime(true) - $timer;
+		proc_close($process);
+		$this->check('Read waits for the lock and then succeeds', 'x|i:1;', $data);
+		$this->check('Read waited for the other request', true, $elapsed > 0.5);
+
+		$handler->lockSeconds = 1;
+		$process = $this->holdLock($id, 4);
+		$timer = microtime(true);
+		try {
+			$handler->read($id);
+			$code = 0;
+		} catch(WireException $e) {
+			$code = $e->getCode();
+		}
+		$elapsed = microtime(true) - $timer;
+		proc_terminate($process);
+		proc_close($process);
+		$this->check('Read gives up with 429 after lockSeconds', 429, $code);
+		$this->check('Read waited for lockSeconds', true, $elapsed >= 0.9 && $elapsed < 3);
+	}
+
+	/**
+	 * Destroying a session (as when its ID is regenerated at login) lets requests waiting for it proceed
+	 *
+	 */
+	protected function testDestroyReleasesLock() {
+		$id = $this->newId();
+		$handler = $this->newHandler();
+		$database = $this->newDatabase();
+		$handler->setDatabase($database);
+		$handler->read($id);
+		$handler->destroy($id);
+		$query = $database->prepare('SELECT IS_FREE_LOCK(:id)');
+		$query->execute([':id' => $id]);
+		$this->check('Destroy releases the lock', 1, (int) $query->fetchColumn());
+	}
+
+	/**
+	 * Session changes do not depend on whether the request's own transaction is committed
+	 *
+	 */
+	protected function testTransaction() {
+		$database = $this->wire()->database;
+		if($database->dialect()->name() === 'sqlite') {
+			$this->ok('Transaction tests skipped: SQLite allows only one connection to write at a time');
+			return;
+		}
+		$table = WireTest_SessionHandlerDBHandler::dbTableName;
+		if(!$database->supportsTransaction($table)) return;
+		$handler = $this->handler;
+		$written = $this->newId();
+		$destroyed = $this->newId();
+		$handler->write($destroyed, 'x|i:1;');
+		$database->beginTransaction();
+		try {
+			$database->query("SELECT COUNT(*) FROM `$table`")->fetchColumn(); // starts a snapshot
+			$this->check('Write inside a transaction', true, $handler->write($written, 'x|i:2;'));
+			$this->check('Read inside the transaction has data written since it began', 'x|i:2;', $this->read($written));
+			$handler->destroy($destroyed);
+			$this->check('The transaction is still open', true, $database->inTransaction());
+		} finally {
+			$database->rollBack();
+		}
+		$this->check('Session written inside a transaction survives its rollback', 'x|i:2;', $this->read($written));
+		$this->check('Session destroyed inside a transaction stays destroyed after its rollback', false, $handler->validateId($destroyed));
+	}
+
+	/**
+	 * Losing the database connection during a request (i.e. MySQL's wait_timeout) does not lose the session
+	 *
+	 */
+	protected function testLostConnection() {
+		$type = $this->wire()->database->dialect()->name();
+		if($type === 'sqlite') return;
+		$handler = $this->newHandler();
+		$database = $this->newDatabase();
+		$handler->setDatabase($database);
+
+		$disconnect = function() use($database, $type) {
+			$pdo = $this->wire()->database->pdo();
+			if($type === 'pgsql') {
+				$id = (int) $database->pdo()->query('SELECT pg_backend_pid()')->fetchColumn();
+				$pdo->query("SELECT pg_terminate_backend($id)")->fetchAll();
+			} else {
+				$id = (int) $database->pdo()->query('SELECT CONNECTION_ID()')->fetchColumn();
+				$pdo->exec("KILL $id");
+			}
+			usleep(200000);
+		};
+
+		$id = $this->newId();
+		$handler->read($id);
+		$disconnect();
+		$this->check('Write after the connection is lost', true, @$handler->write($id, 'x|i:3;'));
+		$this->check('Session written after the connection is lost', 'x|i:3;', $this->read($id));
+
+		$disconnect();
+		$this->check('Read after the connection is lost', 'x|i:3;', @$handler->read($id));
+
+		$disconnect();
+		@$handler->destroy($id);
+		$this->check('Destroy after the connection is lost', false, $this->handler->validateId($id));
+	}
+
+	/**
+	 * Start another process that holds the lock for a session
+	 *
+	 * @param string $id
+	 * @param float $seconds
+	 * @return resource|null
+	 *
+	 */
+	protected function holdLock($id, $seconds) {
+		if(!is_callable('proc_open')) {
+			$this->ok('Lock tests skipped: proc_open unavailable');
+			return null;
+		}
+		$index = $this->wire()->config->paths->root . 'index.php';
+		$command = [PHP_BINARY, __DIR__ . '/SessionHandlerDB.lock.php', '--session-lock-fixture', $index, $id, (string) $seconds];
+		$process = proc_open($command, [1 => ['pipe', 'w']], $this->pipes);
+		$this->check('Another process holds the lock', "locked\n", fgets($this->pipes[1]));
+		return $process;
+	}
+
+	/** Another connection to the site's database */
+	protected function newDatabase() {
+		$config = clone $this->wire()->config;
+		$options = $config->dbOptions;
+		$options[\PDO::ATTR_PERSISTENT] = false;
+		$config->dbOptions = $options;
+		return WireDatabasePDO::getInstance($config);
 	}
 
 	/**
