@@ -21,7 +21,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	public static function getModuleInfo() {
 		return array(
 			'title' => 'Session Handler Database', 
-			'version' => 6, 
+			'version' => 7, 
 			'summary' => "Installing this module makes ProcessWire store sessions in the database rather than the file system. Note that this module will log you out after install or uninstall.",
 			'installs' => array('ProcessSessionDB')
 		);
@@ -42,6 +42,14 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	protected $database; 
 
 	/**
+	 * Additional database connection, used only while $database has a transaction open
+	 *
+	 * @var WireDatabasePDO|null
+	 *
+	 */
+	protected $separateDatabase = null;
+
+	/**
 	 * Construct
 	 *
 	 */
@@ -50,7 +58,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$this->set('useIP', 0); // track IP address?
 		$this->set('useUA', 0); // track user agent?
 		$this->set('noPS', 0); // disallow parallel sessions per user
-		$this->set('lockSeconds', 50); // max number of seconds to wait to obtain DB row lock
+		$this->set('lockSeconds', 120); // max number of seconds to wait to obtain DB row lock
 		$this->set('retrySeconds', 30); // seconds after which to retry on a lock fail
 	}
 	
@@ -71,15 +79,16 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 *
 	 * An existing session can have empty data, so check the row rather than its contents.
 	 *
+	 * Note the parenthesis in `id=(:id)`, here and in other methods, match the ID exactly on PostgreSQL,
+	 * where a comparison to just `:id` is translated to one that ignores case, as with other text.
+	 *
 	 * @param string $id
 	 * @return bool
 	 *
 	 */
 	public function validateId($id) {
-		$table = self::dbTableName;
-		$query = $this->database->prepare("SELECT 1 FROM `$table` WHERE id=:id");
-		$query->bindValue(':id', $id, \PDO::PARAM_STR);
-		$this->database->execute($query);
+		$table = static::dbTableName;
+		$query = $this->executeQuery($this->sessionDatabase(), "SELECT 1 FROM `$table` WHERE id=(:id)", array(':id' => $id));
 		$exists = $query->fetchColumn() !== false;
 		$query->closeCursor();
 		return $exists;
@@ -94,16 +103,9 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function read($id) {
 		
-		$table = self::dbTableName; 
-		$database = $this->database;
+		$table = static::dbTableName; 
 		$data = '';
-		
-		$query = $database->prepare('SELECT GET_LOCK(:id, :seconds)');
-		$query->bindValue(':id', $id);
-		$query->bindValue(':seconds', $this->lockSeconds, \PDO::PARAM_INT);
-		$database->execute($query);
-		$locked = $query->fetchColumn();
-		$query->closeCursor();
+		$locked = $this->lock($id);
 	
 		if(!$locked) {
 			$this->wire()->shutdown->setFatalErrorResponse(array(
@@ -120,14 +122,11 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 			throw new WireException("Unable to obtain lock for session: $reason (retry in {$this->retrySeconds}s)", 429);
 		}
 		
-		$query = $database->prepare("SELECT data FROM `$table` WHERE id=:id");
-		$query->bindValue(':id', $id);
-		$database->execute($query);
+		$query = $this->executeQuery($this->sessionDatabase(), "SELECT data FROM `$table` WHERE id=(:id)", array(':id' => $id));
 		$value = $query->fetchColumn();
 
 		if($value !== false) {
-			$data = $value;
-			if(empty($data)) $data = '';
+			$data = $this->decodeData($value);
 		}
 		
 		$query->closeCursor();
@@ -144,13 +143,13 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 *
 	 */
 	public function write($id, $data) {
-		$table = self::dbTableName;
-		$database = $this->database;
+		$table = static::dbTableName;
+		$database = $this->sessionDatabase();
 		$user = $this->wire()->user;
 		$page = $this->wire()->page;
 		$user_id = $user && $user->id ? (int) $user->id : 0; 
 		$pages_id = $page && $page->id ? (int) $page->id : 0;
-		$ua = ($this->useUA && isset($_SERVER['HTTP_USER_AGENT'])) ? substr(strip_tags($_SERVER['HTTP_USER_AGENT']), 0, 255) : '';
+		$ua = $this->useUA ? $this->getUserAgent() : '';
 		$ip = ''; 
 		
 		if($this->useIP) {
@@ -164,7 +163,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 			':id' => $id, 
 			':user_id' => $user_id, 
 			':pages_id' => $pages_id, 
-			':data' => $data,
+			':data' => $this->encodeData($data),
 		);
 
 		$columns = array('id', 'user_id', 'pages_id', 'data');
@@ -185,28 +184,200 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$sql = $database->dialect()->upsert($table, $columns, $updates, array('conflict' => array('id')));
 		
 		try {
-			$query = $database->prepare($sql);
-			foreach($binds as $key => $value) {
-				$type = is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR;
-				$query->bindValue($key, $value, $type);
-			}
-			$result = $database->execute($query, false) ? true : false;
-			$query->closeCursor();
+			$this->executeQuery($database, $sql, $binds)->closeCursor();
+			$result = true;
 		} catch(\Exception $e) {
 			$result = false;
 			$this->trackException($e);
 		}
 		
+		$this->releaseLock($id);
+		
+		return $result; 
+	}
+
+	/**
+	 * Obtain the lock for a session, waiting up to lockSeconds for another request that has it
+	 *
+	 * @param string $id Session ID
+	 * @return int|string|null 1 if obtained, 0 if timed out, or null on database error
+	 *
+	 */
+	protected function lock($id) {
+		$binds = array(':id' => $this->lockName($id));
+		$stopTime = microtime(true) + $this->lockSeconds;
+		do {
+			// seconds are not a bound parameter because the PostgreSQL translation of GET_LOCK() omits them
+			$seconds = max(0, (int) ceil($stopTime - microtime(true)));
+			$query = $this->executeQuery($this->database, "SELECT GET_LOCK(:id, $seconds)", $binds);
+			$locked = $query->fetchColumn();
+			$query->closeCursor();
+			if($locked || $locked === null || microtime(true) >= $stopTime) break;
+			// PostgreSQL does not wait in GET_LOCK(), so wait here
+			usleep(100000);
+		} while(true);
+		return $locked;
+	}
+
+	/**
+	 * Release the lock for a session
+	 *
+	 * @param string $id Session ID
+	 *
+	 */
+	protected function releaseLock($id) {
 		try {
-			$query = $database->prepare("DO RELEASE_LOCK(:id)");
-			$query->bindValue(':id', $id, \PDO::PARAM_STR);
-			$database->execute($query, false);
+			$query = $this->database->prepare("DO RELEASE_LOCK(:id)");
+			$query->bindValue(':id', $this->lockName($id), \PDO::PARAM_STR);
+			$this->database->execute($query, false);
 			$query->closeCursor();
 		} catch(\Exception $e) {
 			$this->trackException($e);
 		}
-		
-		return $result; 
+	}
+
+	/**
+	 * Get the database connection to use for the sessions table
+	 *
+	 * While a transaction is open this is a separate connection. Otherwise a rollback (including the one
+	 * when a request ends with its transaction still open) would undo changes to the session, and reads
+	 * could return data from when the transaction began. Locks always use the main connection.
+	 *
+	 * @return WireDatabasePDO
+	 *
+	 */
+	protected function sessionDatabase() {
+		$database = $this->database;
+		if(!$database->inTransaction()) return $database;
+		// SQLite allows only one connection to write at a time, so another one would fail
+		if($database->dialect()->name() === 'sqlite') return $database;
+		if($this->separateDatabase === null) {
+			try {
+				$config = clone $this->wire()->config;
+				$config->dbReader = array();
+				$options = is_array($config->dbOptions) ? $config->dbOptions : array();
+				$options[\PDO::ATTR_PERSISTENT] = false; // a persistent connection could be the same one
+				$config->dbOptions = $options;
+				$separate = WireDatabasePDO::getInstance($config);
+				$separate->pdo(); // connect now, so that we can fall back if not possible
+				$this->separateDatabase = $separate;
+			} catch(\Exception $e) {
+				$this->trackException($e);
+				return $database;
+			}
+		}
+		return $this->separateDatabase;
+	}
+
+	/**
+	 * Prepare and execute a query, reconnecting to try once more if the connection was lost
+	 *
+	 * A connection can be lost while a request does other work, i.e. when idle for MySQL's wait_timeout.
+	 *
+	 * @param WireDatabasePDO $database
+	 * @param string $sql
+	 * @param array $binds Values indexed by parameter name
+	 * @return \PDOStatement
+	 * @throws \PDOException
+	 *
+	 */
+	protected function executeQuery(WireDatabasePDO $database, $sql, array $binds) {
+		$isMySQL = $database->dialect()->name() === 'mysql';
+		// reconnecting would discard an open transaction, which is for its owner to handle
+		// (check this first, as PostgreSQL's driver says a lost connection is in a transaction)
+		$retry = !$database->inTransaction();
+		while(true) {
+			try {
+				$query = $database->prepare($sql);
+				foreach($binds as $name => $value) {
+					$type = is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR;
+					if($name === ':data' && $isMySQL) $type = \PDO::PARAM_LOB; // bytes rather than text
+					$query->bindValue($name, $value, $type);
+				}
+				$database->execute($query);
+				return $query;
+			} catch(\PDOException $e) {
+				$lost = in_array($database->dialect()->getRetryableErrorType($e), array('gone-away', 'comm-failure'));
+				if(!$retry || !$lost) throw $e;
+				$retry = false;
+				$database->closeConnection();
+			}
+		}
+	}
+
+	/**
+	 * Get the name of the database lock for given session ID
+	 *
+	 * MySQL limits lock names to 64 characters, while session IDs may have up to 256.
+	 *
+	 * @param string $id
+	 * @return string
+	 *
+	 */
+	protected function lockName($id) {
+		return strlen($id) > 64 ? hash('sha256', $id) : $id;
+	}
+
+	/**
+	 * Encode session data for the data column
+	 *
+	 * Session data is bytes rather than text. PostgreSQL accepts them in its hex format, which also
+	 * fits the text column of a table created before version 7 of this module.
+	 *
+	 * @param string $data
+	 * @return string
+	 *
+	 */
+	protected function encodeData($data) {
+		if($this->database->dialect()->name() !== 'pgsql') return $data;
+		return '\\x' . bin2hex($data);
+	}
+
+	/**
+	 * Decode session data from the data column
+	 *
+	 * @param string|resource|null $value
+	 * @return string
+	 *
+	 */
+	protected function decodeData($value) {
+		// PostgreSQL returns a stream for a binary column
+		if(is_resource($value)) return (string) stream_get_contents($value);
+		$value = (string) $value;
+		if($this->database->dialect()->name() === 'pgsql' && preg_match('/^\\\\x((?:[0-9a-f]{2})*)$/D', $value, $matches)) {
+			// a text column, from a table created before version 7
+			$value = hex2bin($matches[1]);
+		}
+		return $value;
+	}
+
+	/**
+	 * Get the user agent as text that fits the ua column
+	 *
+	 * @return string
+	 *
+	 */
+	protected function getUserAgent() {
+		if(!isset($_SERVER['HTTP_USER_AGENT'])) return '';
+		$ua = strip_tags($_SERVER['HTTP_USER_AGENT']);
+		if(!preg_match('//u', $ua)) $ua = preg_replace('/[^\x20-\x7E]+/', '', $ua); // not UTF-8
+		return preg_match('/^.{0,250}/us', $ua, $matches) ? $matches[0] : '';
+	}
+
+	/**
+	 * Get the definition of the id column
+	 *
+	 * Allows for the longest session ID that PHP supports, and is case-sensitive, as session IDs are.
+	 *
+	 * @return string
+	 *
+	 */
+	protected function idColumnType() {
+		if($this->database->dialect()->name() === 'sqlite') {
+			// text columns are case-insensitive in SQLite databases, but binary columns are not
+			return 'VARBINARY(256) NOT NULL';
+		}
+		return 'VARCHAR(256) CHARACTER SET ascii COLLATE ascii_bin NOT NULL';
 	}
 
 	/**
@@ -218,10 +389,10 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function destroy($id) {
 		$config = $this->wire()->config;
-		$table = self::dbTableName;
-		$database = $this->database;
-		$query = $database->prepare("DELETE FROM `$table` WHERE id=:id"); 
-		$query->execute(array(":id" => $id));
+		$table = static::dbTableName;
+		$this->executeQuery($this->sessionDatabase(), "DELETE FROM `$table` WHERE id=(:id)", array(':id' => $id))->closeCursor();
+		$this->releaseLock($id);
+		if(headers_sent()) return true; // too late to remove the cookie
 		$secure = $config->sessionCookieSecure ? (bool) $config->https : false;
 		$expires = time() - 42000;
 		$samesite = $config->sessionCookieSameSite ? ucfirst(strtolower($config->sessionCookieSameSite)) : 'Lax';
@@ -252,7 +423,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 *
 	 */
 	public function gc($seconds) {
-		$table = self::dbTableName; 
+		$table = static::dbTableName; 
 		$seconds = (int) $seconds; 
 		$sql = "DELETE FROM `$table` WHERE ts < DATE_SUB(NOW(), INTERVAL $seconds SECOND)";
 		try {
@@ -273,14 +444,14 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function ___install() {
 		
-		$table = self::dbTableName;
+		$table = static::dbTableName;
 		$charset = $this->wire()->config->dbCharset;
 
 		$sql = 	"CREATE TABLE `$table` (" . 
-				"id CHAR(32) NOT NULL, " . 
+				"id " . $this->idColumnType() . ", " . 
 				"user_id INT UNSIGNED NOT NULL, " . 
 				"pages_id INT UNSIGNED NOT NULL, " . 
-				"data MEDIUMTEXT NOT NULL, " . 
+				"data MEDIUMBLOB NOT NULL, " . 
 				"ts TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " . 
 				"ip INT UNSIGNED NOT NULL DEFAULT 0, " . 
 				"ua VARCHAR(250) NOT NULL DEFAULT '', " . 
@@ -298,7 +469,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 *
 	 */
 	public function ___uninstall() {
-		$this->database->query("DROP TABLE " . self::dbTableName); 
+		$this->database->query("DROP TABLE " . static::dbTableName); 
 	}
 
 	/**
@@ -314,7 +485,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$form = $this->wire(new InputfieldWrapper());
 
 		// check if their DB table is the latest version
-		if(!$this->database->columnExists(self::dbTableName, 'ip')) {
+		if(!$this->database->columnExists(static::dbTableName, 'ip')) {
 			$modules->error("DB format changed - You must uninstall this module and re-install before configuring."); 
 			return $form;
 		}
@@ -413,7 +584,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 */
 	public function getNumSessions($seconds = 300) {
 		$seconds = (int) $seconds;
-		$sql = "SELECT COUNT(*) FROM " . self::dbTableName . " WHERE ts > DATE_SUB(NOW(), INTERVAL $seconds SECOND)";
+		$sql = "SELECT COUNT(*) FROM " . static::dbTableName . " WHERE ts > DATE_SUB(NOW(), INTERVAL $seconds SECOND)";
 		$query = $this->database->query($sql);
 		$numSessions = (int) $query->fetchColumn();
 		$query->closeCursor();
@@ -438,7 +609,7 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		$limit = (int) $limit; 
 		
 		$sql = 	"SELECT id, user_id, pages_id, ts, UNIX_TIMESTAMP(ts) AS tsu, ip, ua " . 
-				"FROM " . self::dbTableName . " " . 
+				"FROM " . static::dbTableName . " " . 
 				"WHERE ts > DATE_SUB(NOW(), INTERVAL $seconds SECOND) " . 
 				"ORDER BY ts DESC LIMIT $limit";
 		
@@ -466,14 +637,14 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 	 * 
 	 */
 	public function getSessionData($sessionID) {
-		$sql = "SELECT * FROM " . self::dbTableName . " WHERE id=:id";
+		$sql = "SELECT * FROM " . static::dbTableName . " WHERE id=(:id)";
 		$query = $this->database->prepare($sql);
 		$query->bindValue(':id', $sessionID); 
 		$this->database->execute($query);
 		$row = $query->fetch(\PDO::FETCH_ASSOC);
 		if($row) {
 			$sess = $_SESSION; // save
-			session_decode($row['data']);
+			session_decode($this->decodeData($row['data']));
 			$row['data'] = $_SESSION;
 			$_SESSION = $sess; // restore
 		} else {
@@ -494,12 +665,22 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		// $this->message("Upgrade: $fromVersion => $toVersion");
 		// if(version_compare($fromVersion, "0.0.5", "<") && version_compare($toVersion, "0.0.4", ">")) {
 		if($fromVersion <= 4 && $toVersion >= 5) {	
-			$table = self::dbTableName;
+			$table = static::dbTableName;
 			$database = $this->database;
 			$sql = "ALTER TABLE $table MODIFY data MEDIUMTEXT NOT NULL";
 			$query = $database->prepare($sql);
 			$query->execute();
 			$this->message("Updated sessions database for larger data storage", Notice::log);
+		}
+		if($fromVersion <= 6 && $toVersion >= 7) {
+			$table = static::dbTableName;
+			$database = $this->database;
+			$database->exec("ALTER TABLE `$table` MODIFY id " . $this->idColumnType());
+			if($database->dialect()->name() !== 'pgsql') {
+				// not necessary for PostgreSQL, where encodeData() values also fit the text column
+				$database->exec("ALTER TABLE `$table` MODIFY data MEDIUMBLOB NOT NULL");
+			}
+			$this->message("Updated sessions database for binary data and longer session IDs", Notice::log);
 		}
 	}
 
@@ -513,11 +694,9 @@ class SessionHandlerDB extends WireSessionHandler implements Module, Configurabl
 		if(!$this->noPS) return;
 		/** @var User $user */
 		$user = $event->arguments(0);
-		$table = self::dbTableName;
-		$query = $this->database->prepare("DELETE FROM `$table` WHERE user_id=:user_id AND id!=:id");
-		$query->bindValue(':id', session_id()); 
-		$query->bindValue(':user_id', $user->id, \PDO::PARAM_INT);  
-		$query->execute();
+		$table = static::dbTableName;
+		$sql = "DELETE FROM `$table` WHERE user_id=:user_id AND id!=(:id)";
+		$query = $this->executeQuery($this->sessionDatabase(), $sql, array(':id' => session_id(), ':user_id' => (int) $user->id));
 		$n = $query->rowCount();
 		if($n) $this->message(sprintf(
 			$this->_('Previous login session for “%s” has been removed/logged-out.'), 
