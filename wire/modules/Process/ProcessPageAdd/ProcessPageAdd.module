@@ -1108,6 +1108,41 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 	}
 
 	/**
+	 * Sanitize a page name format that came from a name_format GET variable
+	 * 
+	 * A format of field names separated by "|" may refer to fields of the new page only. 
+	 * Field names that refer to another page (i.e. "parent.title") are removed, unless the 
+	 * format is one that is configured with a PageTable field. 
+	 * 
+	 * @param string $nameFormat
+	 * @return string
+	 * @since 3.0.279 dev, 3.0.262 master
+	 * 
+	 */
+	protected function sanitizeNameFormat($nameFormat) {
+		
+		$sanitizer = $this->wire()->sanitizer;
+		$allow = '-_:./| [alpha][digit]';
+		$nameFormat = $sanitizer->chars($sanitizer->text($nameFormat), $allow, '-');
+		
+		if(strpos($nameFormat, '|') === false || strpos($nameFormat, '.') === false) return $nameFormat;
+		
+		foreach($this->wire()->fields as $field) {
+			if(!wireInstanceOf($field->type, 'FieldtypePageTable')) continue;
+			$format = (string) $field->get('nameFormat');
+			if(!strlen($format)) continue;
+			if($sanitizer->chars($sanitizer->text($format), $allow, '-') === $nameFormat) return $nameFormat;
+		}
+		
+		$parts = [];
+		foreach(explode('|', $nameFormat) as $part) {
+			if(strpos($part, '.') === false) $parts[] = $part;
+		}
+		
+		return implode('|', $parts);
+	}
+
+	/**
 	 * Perform a 'quick add' of a page and redirect to edit the page
 	 *
 	 * @param Page $parent
@@ -1125,7 +1160,7 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		// allow for nameFormat to come from a name_format GET variable
 		$nameFormat = (string) $input->get('name_format');
 		if(strlen($nameFormat)) {
-			$nameFormat = $sanitizer->chars($sanitizer->text($nameFormat), '-_:./| [alpha][digit]', '-');
+			$nameFormat = $this->sanitizeNameFormat($nameFormat);
 		} else {
 			if(count($parent->template->childTemplates) > 1) return false;
 			$nameFormat = '';
