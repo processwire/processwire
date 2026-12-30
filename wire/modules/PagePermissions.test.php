@@ -5,6 +5,7 @@ class WireTest_PagePermissions extends WireTest {
 
 	public function execute() {
 		$this->testOptionalPermissionChanges();
+		$this->testTrashMoveDescendants();
 		$this->testCloneAccess();
 		$this->testUserSortAccess();
 		$this->testLanguageStatusAccess();
@@ -239,6 +240,65 @@ class WireTest_PagePermissions extends WireTest {
 	}
 
 	/** Adding or deleting an optional permission applies to editable() checks later in the same request. */
+	/** A move to the trash applies to pages below, so it requires delete access to those too. */
+	protected function testTrashMoveDescendants() {
+		$wire = $this->wire();
+		$previousUser = $wire->user;
+		$superuser = $wire->users->get($wire->config->superUserPageID);
+		$name = uniqid('wiretest_trashmove_');
+		$templates = [];
+		$parent = $own = $role = $user = null;
+		try {
+			$wire->users->setCurrentUser($superuser);
+			$role = $wire->roles->add($name);
+			foreach(['page-view', 'page-edit', 'page-delete'] as $permission) $role->addPermission($permission);
+			$role->save();
+			$user = $wire->users->add($name);
+			$user->addRole($role);
+			$user->save();
+			foreach(['a', 'b'] as $key) {
+				$template = $wire->templates->add("{$name}_$key");
+				$template->useRoles = true;
+				$template->setRoles([$role->id], 'view');
+				if($key === 'a') $template->setRoles([$role->id], 'edit');
+				$template->save();
+				$templates[$key] = $template;
+			}
+			$parent = $wire->pages->add($templates['a'], 1, "$name-parent");
+			$child = $wire->pages->add($templates['b'], $parent, "$name-child");
+			$own = $wire->pages->add($templates['a'], 1, "$name-own");
+			$wire->pages->add($templates['a'], $own, "$name-own-child");
+			$trash = $wire->pages->get($wire->config->trashPageID);
+			/** @var PagePermissions $pagePermissions */
+			$pagePermissions = $wire->modules->get('PagePermissions');
+
+			$wire->users->setCurrentUser($user);
+			$this->check('editor can delete the parent page itself', true, $parent->deleteable());
+			$this->check('editor cannot delete the child using another template', false, $child->deleteable());
+			$this->check('pages below are not all deleteable by editor', false, $pagePermissions->deleteableDescendants($parent));
+			$this->check('editor cannot move parent to trash when a page below is not deleteable', false, $parent->moveable($trash));
+			$this->check('pages below are all deleteable by editor', true, $pagePermissions->deleteableDescendants($own));
+			$this->check('editor can move parent to trash when pages below are deleteable', true, $own->moveable($trash));
+			$this->check('editor can move a page without children to trash', true, $own->child('include=all')->moveable($trash));
+
+			$wire->users->setCurrentUser($superuser);
+			$this->check('superuser can move parent to trash', true, $parent->moveable($trash));
+		} finally {
+			$wire->users->setCurrentUser($superuser);
+			foreach([$parent, $own] as $item) {
+				if($item && $item->id) $wire->pages->delete($item, true);
+			}
+			foreach($templates as $template) {
+				$group = $template->fieldgroup;
+				$wire->templates->delete($template);
+				$wire->fieldgroups->delete($group);
+			}
+			if($user && $user->id) $wire->users->delete($user);
+			if($role && $role->id) $wire->roles->delete($role);
+			$wire->users->setCurrentUser($previousUser);
+		}
+	}
+
 	protected function testOptionalPermissionChanges() {
 		$wire = $this->wire();
 		$previousUser = $wire->user;
