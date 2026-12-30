@@ -969,6 +969,28 @@ class PagePermissions extends WireData implements Module {
 	}
 
 	/**
+	 * Does the current user have permission to delete all pages below the given one?
+	 *
+	 * Trashing or deleting a page also applies to the pages below it, so this confirms the user
+	 * has edit and delete permission to those as well. This does not check the given page itself, 
+	 * and locked status of the pages below is not considered. 
+	 *
+	 * @param Page $page
+	 * @return bool
+	 * @since 3.0.279 dev, 3.0.263 master
+	 *
+	 */
+	public function deleteableDescendants(Page $page) {
+		$user = $this->wire()->user;
+		if($user->isSuperuser() || !$page->numChildren) return true;
+		$items = $this->wire()->pages->findMany("has_parent=$page->id, include=all");
+		foreach($items as $item) {
+			if(!$item->editable() || !$user->hasPermission('page-delete', $item)) return false;
+		}
+		return true;
+	}
+
+	/**
 	 * Is the page trashable by the current user?
 	 * 
 	 * Optionally specify boolean true for first argument to make this method behave as: "Is page deleteable OR trashable?"
@@ -1166,6 +1188,10 @@ class PagePermissions extends WireData implements Module {
 				$moveable = $parent->addable($page);
 			} else if($parent->isTrash() && $parent->id == $this->wire()->config->trashPageID) {
 				$moveable = $page->deletable();
+			}
+			if($moveable && $parent->isTrash() && !$page->isTrash()) {
+				// moving to the trash also applies to the pages below this one
+				$moveable = $this->deleteableDescendants($page);
 			}
 		} else if($moveable) {
 			// moveable but no parent specified

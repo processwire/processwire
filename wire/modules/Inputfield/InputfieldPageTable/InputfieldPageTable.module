@@ -550,6 +550,7 @@ class InputfieldPageTable extends Inputfield {
 				/** @var Page $item */
 				if($id != $item->id) continue; 
 				if(!$item->deleteable()) continue;
+				if($item->numChildren && !$item->moveable($pages->get($this->wire()->config->trashPageID))) continue;
 				$value->remove($item); 
 				$pages->trash($item); 	
 				$changed = true; 
