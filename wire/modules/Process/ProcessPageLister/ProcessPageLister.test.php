@@ -255,6 +255,11 @@ class WireTest_ProcessPageLister extends WireTest {
 			$grouped = $lister->configuredSelectorForTest('choice=(id>0), (id>1)', "$base, choice=(id=1), (id=2)");
 			$this->check('filter OR-groups do not join initSelector OR-groups', true, 
 				strpos($grouped, 'lister_filter_choice=(id>0)') !== false && strpos($grouped, 'lister_filter=(id>1)') !== false && strpos($grouped, ', choice=(id>0)') === false);
+			foreach(array('choice@(id>0)', 'choice@=(id>0)') as $prefixed) {
+				$grouped = $lister->configuredSelectorForTest($prefixed, "$base, choice=(id=1), (id=2)");
+				$this->check("filter OR-group named by prefix does not join initSelector OR-groups: $prefixed", true,
+					strpos($grouped, 'lister_filter_choice@=(id>0)') !== false && strpos($grouped, ', choice@') === false);
+			}
 			// _custom values are selector strings that PageFinder adds to the selector, so they get the same checks
 			$this->check('custom filter retains permitted pages', 2, $lister->countForTest("$base, _custom=\"$normal%=SYNTHETIC-LISTER-MARKER\""));
 			foreach(array('SYNTHETIC-LISTER-MARKER', 'SYNTHETIC-ABSENT') as $value) {

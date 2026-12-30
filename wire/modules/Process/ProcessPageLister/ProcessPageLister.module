@@ -1037,9 +1037,17 @@ class ProcessPageLister extends Process implements ConfigurableModule {
 		}
 		$changed = false;
 		foreach($selectors as $s) {
-			if($s->quote !== '(' || $s->group) continue;
-			$name = preg_replace('/[^_a-zA-Z0-9]+/', '_', (string) $s->getField('string'));
-			$s->field = 'lister_filter' . (strlen($name) ? "_$name" : '');
+			if($s->quote !== '(') continue;
+			// group name is either a "name@" prefix or the field name preceding the group
+			$group = (string) $s->group;
+			$name = strlen($group) ? $group : (string) $s->getField('string');
+			$name = preg_replace('/[^_a-zA-Z0-9]+/', '_', $name);
+			$name = 'lister_filter' . (strlen($name) ? "_$name" : '');
+			if(strlen($group)) {
+				$s->group = $name;
+			} else {
+				$s->field = $name;
+			}
 			$changed = true;
 		}
 		return $changed ? (string) $selectors : $selector;
