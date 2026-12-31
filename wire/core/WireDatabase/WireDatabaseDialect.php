@@ -741,6 +741,17 @@ abstract class WireDatabaseDialect extends Wire {
 	}
 
 	/**
+	 * Supports recursive common table expressions (`WITH RECURSIVE`), including in subqueries?
+	 *
+	 * @return bool
+	 * @since 3.0.279
+	 *
+	 */
+	public function supportsRecursiveCte() {
+		return true;
+	}
+
+	/**
 	 * Get collation to apply to text comparisons, or blank string if none needed
 	 *
 	 * Returns a collation name to append to a text comparison as `COLLATE name`, making it
