@@ -1,0 +1,862 @@
+<?php namespace ProcessWire;
+
+/**
+ * Admin screen for schema files (experimental)
+ *
+ * Shows where each schema file stands against the database, the settings that differ,
+ * and applies files to the database or exports the database to files. It does what the
+ * `php index.php schema` commands do, for those who prefer the admin. See the SchemaFiles
+ * class, and /wire/config.php for the `$config->schemaFiles` settings.
+ *
+ * The feature is enabled in /site/config.php and not by installing this module, since the
+ * mode differs between the dev and the live copy of the same database.
+ *
+ * ProcessWire 3.x, Copyright 2026 by Ryan Cramer
+ * https://processwire.com
+ *
+ * @since 3.0.280
+ *
+ */
+
+class ProcessSchemaFiles extends Process {
+
+	public static function getModuleInfo() {
+		return [
+			'title' => 'Schema Files',
+			'summary' => 'Compare, apply and export the schema files of fields and templates (experimental).',
+			'version' => 1,
+			'author' => 'Ryan Cramer',
+			'icon' => 'code-fork',
+			'requires' => 'ProcessWire>=3.0.279',
+			'autoload' => 'template=admin',
+			'page' => [
+				'name' => 'schema-files',
+				'parent' => 'setup',
+				'title' => 'Schema Files',
+			],
+		];
+	}
+
+	/**
+	 * Statuses where the file has something to apply to the database
+	 *
+	 * @var array
+	 *
+	 */
+	protected $applyStatuses = [
+		SchemaFiles::statusPending, SchemaFiles::statusNew, SchemaFiles::statusAdopt,
+		SchemaFiles::statusMissing, SchemaFiles::statusConflict, SchemaFiles::statusBlocked,
+	];
+
+	/**
+	 * Statuses where the database has something to export to a file
+	 *
+	 * @var array
+	 *
+	 */
+	protected $exportStatuses = [ SchemaFiles::statusDrift, SchemaFiles::statusConflict, SchemaFiles::statusUntracked ];
+
+	/**
+	 * @var SchemaFiles|null
+	 *
+	 */
+	protected $schemaFiles = null;
+
+	/**
+	 * @return SchemaFiles
+	 *
+	 */
+	protected function schemaFiles() {
+		if($this->schemaFiles === null) $this->schemaFiles = $this->wire(new SchemaFiles());
+		return $this->schemaFiles;
+	}
+
+	/**
+	 * Tell a superuser in the admin when schema files are waiting to be applied
+	 *
+	 * The files are only compared with the database when they, or the record of what was
+	 * last applied, have changed since this was last checked in the session.
+	 *
+	 */
+	public function ready() {
+		$config = $this->wire()->config;
+		$settings = $config->schemaFiles;
+		if($settings !== true && (!is_array($settings) || empty($settings['enabled']))) return;
+		if(!$this->wire()->user->isSuperuser() || $config->ajax) return;
+		if($this->wire()->input->requestMethod('POST')) return;
+		$process = $this->wire()->page->process;
+		if($process == $this->className()) return;
+
+		$session = $this->wire()->session;
+		$fingerprint = $this->getFingerprint();
+		$cached = $session->getFor($this, 'waiting');
+
+		if(!is_array($cached) || $cached['fingerprint'] !== $fingerprint) {
+			$num = 0;
+			foreach($this->schemaFiles()->getItems() as $item) {
+				if(in_array($item['status'], $this->applyStatuses, true) || $item['status'] === SchemaFiles::statusInvalid) $num++;
+			}
+			$cached = [ 'fingerprint' => $fingerprint, 'num' => $num ];
+			$session->setFor($this, 'waiting', $cached);
+		}
+
+		if(!$cached['num']) return;
+		$url = $this->wire()->page->url;
+		foreach($this->wire()->pages->find('template=admin, process=' . $this->className() . ', include=all, limit=1') as $p) $url = $p->url;
+		$text = sprintf($this->_n('%d schema file is waiting to be applied.', '%d schema files are waiting to be applied.', $cached['num']), $cached['num']);
+		$link = "<a href='$url'>" . $this->_('Review') . "</a>";
+		$this->warning("$text $link", Notice::allowMarkup | Notice::noGroup);
+	}
+
+	/**
+	 * Get a string that changes when the schema files or the record of what was applied change
+	 *
+	 * @return string
+	 *
+	 */
+	protected function getFingerprint() {
+		$schemaFiles = $this->schemaFiles();
+		$parts = [];
+		foreach([ 'fields', 'templates' ] as $dir) {
+			$path = $schemaFiles->path($dir);
+			if(!is_dir($path)) continue;
+			foreach(glob($path . '*.php') ?: [] as $file) {
+				$parts[] = basename($file) . ':' . filemtime($file) . ':' . filesize($file);
+			}
+		}
+		$database = $this->wire()->database;
+		$table = $schemaFiles->state()->table();
+		if($database->tableExists($table)) {
+			$query = $database->query("SELECT COUNT(*), MAX(synced) FROM `$table`");
+			$parts[] = implode(':', $query->fetch(\PDO::FETCH_NUM));
+			$query->closeCursor();
+		}
+		return md5(implode('|', $parts));
+	}
+
+	/**
+	 * Labels for each status
+	 *
+	 * @return array Status => [ label, description ]
+	 *
+	 */
+	protected function getStatusLabels() {
+		return [
+			SchemaFiles::statusSynced => [
+				$this->_('In sync'),
+				$this->_('File and database match.'),
+			],
+			SchemaFiles::statusPending => [
+				$this->_('To apply'),
+				$this->_('The file changed. Apply it to update the database.'),
+			],
+			SchemaFiles::statusNew => [
+				$this->_('New'),
+				$this->_('There is a file and nothing in the database. Apply it to create the item.'),
+			],
+			SchemaFiles::statusAdopt => [
+				$this->_('To link'),
+				$this->_('The file matches an existing item by name. Apply it to link the two.'),
+			],
+			SchemaFiles::statusDrift => [
+				$this->_('Changed here'),
+				$this->_('The database changed since the last sync. Export it to update the file.'),
+			],
+			SchemaFiles::statusConflict => [
+				$this->_('Conflict'),
+				$this->_('Both the file and the database changed since the last sync.'),
+			],
+			SchemaFiles::statusUntracked => [
+				$this->_('No file'),
+				$this->_('In the database with no file. Export it to create one.'),
+			],
+			SchemaFiles::statusMissing => [
+				$this->_('File removed'),
+				$this->_('It had a file at the last sync and no longer does.'),
+			],
+			SchemaFiles::statusUnmanaged => [
+				$this->_('Not managed'),
+				$this->_('Of a type that schema files do not handle.'),
+			],
+			SchemaFiles::statusBlocked => [
+				$this->_('Blocked'),
+				$this->_('The file cannot be applied as it is.'),
+			],
+			SchemaFiles::statusInvalid => [
+				$this->_('Unreadable'),
+				$this->_('The file cannot be read.'),
+			],
+		];
+	}
+
+	/**
+	 * Main screen: where each item stands
+	 *
+	 * @return string
+	 *
+	 */
+	public function ___execute() {
+
+		$schemaFiles = $this->schemaFiles();
+		if(!$schemaFiles->enabled()) return $this->renderDisabled();
+
+		$sanitizer = $this->wire()->sanitizer;
+		$modules = $this->wire()->modules;
+		$showAll = (bool) $this->wire()->input->get('all');
+		$labels = $this->getStatusLabels();
+		$quiet = [ SchemaFiles::statusSynced, SchemaFiles::statusUnmanaged ];
+		if(!$schemaFiles->getSetting('writeBack')) $quiet[] = SchemaFiles::statusUntracked;
+
+		$items = $schemaFiles->getItems();
+		if(!$showAll) {
+			// nothing has a file yet: the one thing to do is to write them
+			$numFiles = 0;
+			$numUntracked = 0;
+			foreach($items as $item) {
+				if($item['file'] !== '') $numFiles++;
+				if($item['status'] === SchemaFiles::statusUntracked) $numUntracked++;
+			}
+			if(!$numFiles && $numUntracked) return $this->renderFirstRun($numUntracked);
+		}
+		$counts = [];
+		$numApply = 0;
+		$numExport = 0;
+		$rows = [];
+
+		$labelTemplate = $this->_('Template');
+		$labelField = $this->_('Field');
+
+		foreach($items as $item) {
+			$status = $item['status'];
+			$counts[$status] = isset($counts[$status]) ? $counts[$status] + 1 : 1;
+			if(in_array($status, $this->applyStatuses, true)) $numApply++;
+			if(in_array($status, $this->exportStatuses, true)) $numExport++;
+			if(!$showAll && in_array($status, $quiet, true)) continue;
+			$details = [];
+			if($item['note'] !== '') $details[] = $sanitizer->entities($item['note']);
+			foreach($this->renderDiff($item) as $line) $details[] = $line;
+			if(!count($details) && isset($labels[$status])) $details[] = $labels[$status][1];
+			$rows[] = [
+				$item['kind'] === 'template' ? $labelTemplate : $labelField,
+				$this->renderItemName($item),
+				'<strong>' . (isset($labels[$status]) ? $labels[$status][0] : $sanitizer->entities($status)) . '</strong>',
+				implode('<br />', $details),
+			];
+		}
+
+		$out = '<p>' . $this->renderMode() . '</p>';
+
+		foreach($schemaFiles->lint() as $message) $this->warning($message);
+
+		if(count($rows)) {
+			/** @var MarkupAdminDataTable $table */
+			$table = $modules->get('MarkupAdminDataTable');
+			$table->setEncodeEntities(false);
+			$table->setSortable(true);
+			$table->headerRow([
+				$this->_('Kind'),
+				$this->_('Name'),
+				$this->_('Status'),
+				$this->_('Details'),
+			]);
+			foreach($rows as $row) $table->row($row);
+			$out .= $table->render();
+		} else {
+			$out .= '<h2>' . wireIconMarkup('check') . ' ' . $this->_('Every schema file matches the database.') . '</h2>';
+		}
+
+		$summary = [];
+		foreach($counts as $status => $count) {
+			$summary[] = $count . ' ' . (isset($labels[$status]) ? mb_strtolower($labels[$status][0]) : $status);
+		}
+		$out .= '<p class="detail">' . $sanitizer->entities(implode(', ', $summary)) . '</p>';
+
+		if($numApply) {
+			/** @var InputfieldButton $button */
+			$button = $modules->get('InputfieldButton');
+			$button->href = './apply/';
+			$button->icon = 'play';
+			$button->value = $this->_('Review and apply');
+			$out .= $button->render();
+		}
+		if($numExport) {
+			$button = $modules->get('InputfieldButton');
+			$button->href = './export/';
+			$button->icon = 'download';
+			$button->value = $this->_('Export to files');
+			if($numApply) $button->setSecondary(true);
+			$out .= $button->render();
+		}
+		$button = $modules->get('InputfieldButton');
+		$button->href = $showAll ? './' : './?all=1';
+		$button->icon = $showAll ? 'compress' : 'expand';
+		if($showAll) {
+			$button->value = $this->_('Show only what differs');
+		} else {
+			$button->value = $this->_('Show all');
+		}
+		$button->setSecondary(true);
+		$out .= $button->render();
+
+		return $out;
+	}
+
+	/**
+	 * What to show when no field or template has a schema file yet
+	 *
+	 * @param int $numUntracked How many fields and templates could have a file
+	 * @return string
+	 *
+	 */
+	protected function renderFirstRun($numUntracked) {
+		$modules = $this->wire()->modules;
+		$schemaFiles = $this->schemaFiles();
+		$path = $schemaFiles->path();
+		$writable = is_dir($path) ? is_writable($path) : is_writable(dirname(rtrim($path, '/')));
+		$pathLabel = '<code>' . $this->wire()->sanitizer->entities(str_replace($this->wire()->config->paths->root, '/', $path)) . '</code>';
+
+		$out = '<h2>' . $this->_('No schema files have been written yet') . '</h2>';
+		$out .= '<p>' . sprintf(
+			$this->_n(
+				'This installation has %1$d field or template that can be kept as a file in %2$s.',
+				'This installation has %1$d fields and templates that can be kept as files in %2$s.',
+				$numUntracked
+			), $numUntracked, $pathLabel
+		) . ' ';
+		$out .= $this->_('Exporting writes one file for each. It changes nothing about them in the database, other than giving each a permanent ID that its file also has.') . '</p>';
+		if(!$schemaFiles->getSetting('writeBack')) {
+			$out .= '<p>' . $this->_('Note that this installation is in live mode, where schema files are read and not written. If the files are to come from the dev copy of this site, deploy them from there instead of exporting here.') . '</p>';
+		}
+
+		/** @var InputfieldForm $form */
+		$form = $modules->get('InputfieldForm');
+		$form->attr('id', 'ProcessSchemaFilesExportAll');
+		$form->attr('action', './export/');
+		$form->attr('method', 'post');
+		if($writable) {
+			/** @var InputfieldSubmit $submit */
+			$submit = $modules->get('InputfieldSubmit');
+			$submit->attr('name', 'submit_export_all');
+			$submit->attr('value', $this->_('Export all to files'));
+			$submit->icon = 'download';
+			$form->add($submit);
+		} else {
+			$this->error(sprintf($this->_('The schema directory is not writable: %s'), $path));
+		}
+		/** @var InputfieldButton $button */
+		$button = $modules->get('InputfieldButton');
+		$button->href = './export/';
+		$button->icon = 'check-square-o';
+		$button->value = $this->_('Choose what to export');
+		$button->setSecondary(true);
+		$form->add($button);
+		$button = $modules->get('InputfieldButton');
+		$button->href = './?all=1';
+		$button->icon = 'expand';
+		$button->value = $this->_('Show all');
+		$button->setSecondary(true);
+		$form->add($button);
+
+		return $out . $form->render();
+	}
+
+	/**
+	 * Review what apply would do, then apply
+	 *
+	 * @return string
+	 *
+	 */
+	public function ___executeApply() {
+
+		$schemaFiles = $this->schemaFiles();
+		if(!$schemaFiles->enabled()) return $this->renderDisabled();
+
+		$input = $this->wire()->input;
+		$modules = $this->wire()->modules;
+		$this->headline($this->_('Review and apply'));
+		$this->breadcrumb('../', $this->_('Schema Files'));
+
+		$post = $input->requestMethod('POST');
+		$options = [
+			'allowDestructive' => $post ? (bool) $input->post('allowDestructive') : false,
+			'allowDelete' => $post ? (bool) $input->post('allowDelete') : false,
+			'force' => $post ? (bool) $input->post('force') : false,
+		];
+
+		/** @var InputfieldForm $form */
+		$form = $modules->get('InputfieldForm');
+		$form->attr('id', 'ProcessSchemaFilesApply');
+		$form->attr('action', './');
+		$form->attr('method', 'post');
+
+		if($post && $input->post('submit_apply')) {
+			$form->processInput($input->post); // checks the CSRF token
+			$names = $input->post('names');
+			$names = is_array($names) ? array_values(array_filter(array_map('strval', $names), 'strlen')) : [];
+			if(!count($names)) {
+				$this->error($this->_('Nothing was selected to apply.'));
+			} else if(count($form->getErrors())) {
+				// error already reported by the form
+			} else {
+				$results = $schemaFiles->apply($options + [ 'names' => $names, 'wait' => 5 ]);
+				$this->wire()->session->setFor($this, 'results', [ 'title' => $this->_('Applied'), 'results' => $results ]);
+				$this->wire()->session->removeFor($this, 'waiting');
+				$this->wire()->session->location('../results/');
+			}
+		}
+
+		$results = $schemaFiles->apply($options + [ 'dryRun' => true ]);
+		$sanitizer = $this->wire()->sanitizer;
+
+		/** @var InputfieldCheckboxes $f */
+		$f = $modules->get('InputfieldCheckboxes');
+		$f->attr('name', 'names');
+		$f->label = $this->_('What apply would do');
+		$f->icon = 'list';
+		$f->table = true;
+		$f->thead = implode('|', [
+			$this->_('Item'),
+			$this->_('Action'),
+			$this->_('Details'),
+		]);
+		$f->entityEncodeText = false; // the details have markup, and everything else is encoded here
+		$selected = [];
+		$notes = [];
+		$items = [];
+		foreach($schemaFiles->getItems() as $item) $items["$item[kind]:$item[name]"] = $item;
+		$labels = $this->getStatusLabels();
+		foreach($results as $result) {
+			$actionable = strpos($result['action'], 'would ') === 0;
+			$note = str_replace('|', '/', $result['note']);
+			if(!$actionable) {
+				$notes[] = "**$result[kind] $result[name]:** $result[action]" . ($note !== '' ? " ($note)" : '');
+				continue;
+			}
+			$value = "$result[kind]:$result[name]";
+			// the same details as the status screen has: the note, then each setting that differs
+			$details = $note === '' ? [] : [ $sanitizer->entities($note) ];
+			if(isset($items[$value])) {
+				foreach($this->renderDiff($items[$value]) as $line) $details[] = $line;
+				$status = $items[$value]['status'];
+				if(!count($details) && isset($labels[$status])) $details[] = $labels[$status][1];
+			}
+			$label = implode('|', [
+				$sanitizer->entities("$result[kind] $result[name]"),
+				$sanitizer->entities(substr($result['action'], 6)),
+				str_replace('|', '&#124;', implode('<br />', $details)),
+			]);
+			$f->addOption($value, $label);
+			$selected[] = $value;
+		}
+		$f->attr('value', $selected);
+		if(count($selected)) {
+			$form->add($f);
+		}
+		if(count($notes)) {
+			/** @var InputfieldMarkup $m */
+			$m = $modules->get('InputfieldMarkup');
+			$m->label = $this->_('Not applied with the present options');
+			$m->icon = 'ban';
+			$m->textFormat = Inputfield::textFormatMarkdown;
+			$m->value = '<ul><li>' . implode('</li><li>', array_map(function($note) use($sanitizer) {
+				return $sanitizer->entitiesMarkdown($note);
+			}, $notes)) . '</li></ul>';
+			$form->add($m);
+		}
+		if(!count($selected) && !count($notes)) {
+			$m = $modules->get('InputfieldMarkup');
+			$m->value = '<p>' . $this->_('Nothing to apply.') . '</p>';
+			$form->add($m);
+		}
+
+		/** @var InputfieldFieldset $fieldset */
+		$fieldset = $modules->get('InputfieldFieldset');
+		$fieldset->label = $this->_('Options');
+		$fieldset->icon = 'sliders';
+		$fieldset->description = $this->_('Change an option and update the preview to see what it would allow before you apply.');
+		$checkboxes = [
+			'allowDestructive' => [
+				$this->_('Allow changes that remove page data'),
+				$this->_('Such as removing a field from a template, or deleting an option that pages use.'),
+			],
+			'allowDelete' => [
+				$this->_('Delete the fields and templates whose file was removed'),
+				$this->_('A deleted field takes its values on all pages with it.'),
+			],
+			'force' => [
+				$this->_('Also apply files where the database changed since the last sync'),
+				$this->_('The changes made here are replaced by what the file has.'),
+			],
+		];
+		// only the options that would change what this apply does, or that are on
+		$relevant = [ 'allowDestructive' => false, 'allowDelete' => false, 'force' => false ];
+		foreach($items as $item) {
+			if($item['status'] === SchemaFiles::statusMissing) $relevant['allowDelete'] = true;
+			if($item['status'] === SchemaFiles::statusConflict) $relevant['force'] = true;
+			if($item['status'] === SchemaFiles::statusDrift && $item['file'] !== '') $relevant['force'] = true;
+		}
+		foreach($results as $result) {
+			// a delete that is held back because the item changed here
+			if($result['action'] === SchemaFiles::statusMissing && strpos($result['note'], 'force') !== false) $relevant['force'] = true;
+		}
+		if(!$options['allowDestructive']) {
+			// what is destructive is for each Fieldtype to say, so ask: would allowing it change anything?
+			$with = $schemaFiles->apply([ 'allowDestructive' => true, 'dryRun' => true ] + $options);
+			$relevant['allowDestructive'] = $with != $results;
+		}
+		foreach($checkboxes as $name => $info) {
+			if(!$relevant[$name] && !$options[$name]) continue;
+			/** @var InputfieldCheckbox $c */
+			$c = $modules->get('InputfieldCheckbox');
+			$c->attr('name', $name);
+			$c->label = $info[0];
+			$c->skipLabel = Inputfield::skipLabelHeader;
+			$c->notes = $info[1];
+			if($options[$name]) $c->attr('checked', 'checked');
+			$fieldset->add($c);
+		}
+		$numOptions = count($fieldset->children());
+		if($numOptions > 1) {
+			foreach($fieldset->children() as $c) $c->columnWidth = $numOptions === 2 ? 50 : 33;
+		}
+		if($numOptions) $form->add($fieldset);
+
+		if(count($selected)) {
+			/** @var InputfieldSubmit $submit */
+			$submit = $modules->get('InputfieldSubmit');
+			$submit->attr('name', 'submit_apply');
+			$submit->attr('value', $this->_('Apply selected'));
+			$submit->icon = 'play';
+			$form->add($submit);
+		}
+		if($numOptions) {
+			$submit = $modules->get('InputfieldSubmit');
+			$submit->attr('name', 'submit_preview');
+			$submit->attr('value', $this->_('Update preview'));
+			$submit->icon = 'refresh';
+			$submit->setSecondary(true);
+			$form->add($submit);
+		} else {
+			/** @var InputfieldButton $button */
+			$button = $modules->get('InputfieldButton');
+			$button->href = '../';
+			$button->icon = 'angle-left';
+			$button->value = $this->_('Back to status');
+			$button->setSecondary(true);
+			$form->add($button);
+		}
+
+		return $form->render();
+	}
+
+	/**
+	 * Export database items to their files
+	 *
+	 * @return string
+	 *
+	 */
+	public function ___executeExport() {
+
+		$schemaFiles = $this->schemaFiles();
+		if(!$schemaFiles->enabled()) return $this->renderDisabled();
+
+		$input = $this->wire()->input;
+		$modules = $this->wire()->modules;
+		$this->headline($this->_('Export to files'));
+		$this->breadcrumb('../', $this->_('Schema Files'));
+
+		/** @var InputfieldForm $form */
+		$form = $modules->get('InputfieldForm');
+		$form->attr('id', 'ProcessSchemaFilesExport');
+		$form->attr('action', './');
+		$form->attr('method', 'post');
+
+		$exportAll = (bool) $input->post('submit_export_all');
+		if($input->requestMethod('POST') && ($exportAll || $input->post('submit_export'))) {
+			$form->processInput($input->post);
+			$names = $input->post('names');
+			$names = is_array($names) ? array_values(array_filter(array_map('strval', $names), 'strlen')) : [];
+			if($exportAll) {
+				// everything that has no file yet, as the first export of an installation
+				$names = [];
+				foreach($schemaFiles->getItems() as $item) {
+					if($item['status'] === SchemaFiles::statusUntracked) $names[] = "$item[kind]:$item[name]";
+				}
+			}
+			if(!count($names)) {
+				$this->error($this->_('Nothing was selected to export.'));
+			} else if(!count($form->getErrors())) {
+				try {
+					$results = $schemaFiles->export($names);
+				} catch(\Exception $e) {
+					$results = [ [ 'kind' => 'schema', 'name' => 'export', 'action' => SchemaFiles::statusBlocked, 'note' => $e->getMessage() ] ];
+				}
+				$this->wire()->session->setFor($this, 'results', [ 'title' => $this->_('Exported'), 'results' => $results, 'first' => $exportAll ]);
+				$this->wire()->session->removeFor($this, 'waiting');
+				$this->wire()->session->location('../results/');
+			}
+		}
+
+		$labels = $this->getStatusLabels();
+		/** @var InputfieldCheckboxes $f */
+		$f = $modules->get('InputfieldCheckboxes');
+		$f->attr('name', 'names');
+		$f->label = $this->_('Write these to their schema files');
+		$f->description = $this->_('The file of each selected item is written from the database as it is now.');
+		$f->icon = 'download';
+		$f->table = true;
+		$f->thead = implode('|', [
+			$this->_('Item'),
+			$this->_('Status'),
+			$this->_('Details'),
+		]);
+		$selected = [];
+		$numConflict = 0;
+		foreach($schemaFiles->getItems() as $item) {
+			$status = $item['status'];
+			if(!in_array($status, $this->exportStatuses, true)) continue;
+			$value = "$item[kind]:$item[name]";
+			$keys = [];
+			if($item['fileData'] !== null && $item['dbData'] !== null) {
+				foreach($schemaFiles->getDiff($item) as $d) $keys[] = $d['key'];
+			}
+			$f->addOption($value, "$item[kind] $item[name]|" . $labels[$status][0] . '|' . str_replace('|', '/', implode(', ', $keys)));
+			if($status === SchemaFiles::statusConflict) {
+				$numConflict++;
+			} else {
+				$selected[] = $value;
+			}
+		}
+		$f->attr('value', $selected);
+		if($numConflict) {
+			$f->notes = $this->_('An item in conflict is not selected to begin with: exporting it replaces the changes that were made to its file.');
+		}
+
+		$path = $schemaFiles->path();
+		$writable = is_dir($path) ? is_writable($path) : is_writable(dirname(rtrim($path, '/')));
+
+		if(!count($f->getOptions())) {
+			/** @var InputfieldMarkup $m */
+			$m = $modules->get('InputfieldMarkup');
+			$m->value = '<p>' . $this->_('Nothing to export: no item differs from its file on the database side.') . '</p>';
+			$form->add($m);
+		} else if(!$writable) {
+			$this->error(sprintf($this->_('The schema directory is not writable: %s'), $path));
+			$form->add($f);
+		} else {
+			$form->add($f);
+			/** @var InputfieldSubmit $submit */
+			$submit = $modules->get('InputfieldSubmit');
+			$submit->attr('name', 'submit_export');
+			$submit->attr('value', $this->_('Export selected'));
+			$submit->icon = 'download';
+			$form->add($submit);
+		}
+
+		return $form->render();
+	}
+
+	/**
+	 * Show the results of the last apply or export
+	 *
+	 * @return string
+	 *
+	 */
+	public function ___executeResults() {
+		$session = $this->wire()->session;
+		$modules = $this->wire()->modules;
+		$sanitizer = $this->wire()->sanitizer;
+		$data = $session->getFor($this, 'results');
+		$session->removeFor($this, 'results');
+		$this->breadcrumb('../', $this->_('Schema Files'));
+		if(!is_array($data) || !isset($data['results'])) $session->location('../');
+		$this->headline($data['title']);
+
+		$problems = [ SchemaFiles::statusBlocked, SchemaFiles::statusInvalid, SchemaFiles::statusConflict, SchemaFiles::statusDrift, 'skipped', 'locked' ];
+		$numProblems = 0;
+		$rows = [];
+		foreach($data['results'] as $result) {
+			if($result['action'] === 'unchanged' && $result['note'] === '') continue;
+			$problem = in_array($result['action'], $problems, true);
+			if($problem) $numProblems++;
+			$rows[] = [
+				$sanitizer->entities("$result[kind] $result[name]"),
+				($problem ? wireIconMarkup('exclamation-triangle') . ' ' : '') . '<strong>' . $sanitizer->entities($result['action']) . '</strong>',
+				$sanitizer->entities($result['note']),
+			];
+		}
+
+		$out = '';
+		if(count($rows)) {
+			/** @var MarkupAdminDataTable $table */
+			$table = $modules->get('MarkupAdminDataTable');
+			$table->setEncodeEntities(false);
+			$table->headerRow([
+				$this->_('Item'),
+				$this->_('Result'),
+				$this->_('Details'),
+			]);
+			foreach($rows as $row) $table->row($row);
+			$out .= $table->render();
+		} else {
+			$out .= '<p>' . $this->_('Nothing was changed.') . '</p>';
+		}
+		if($numProblems) {
+			$this->warning(sprintf($this->_n('%d item needs attention.', '%d items need attention.', $numProblems), $numProblems));
+		}
+		if(!empty($data['first'])) $out .= $this->renderWhatNext();
+
+		/** @var InputfieldButton $button */
+		$button = $modules->get('InputfieldButton');
+		$button->href = '../';
+		$button->icon = 'angle-left';
+		$button->value = $this->_('Back to status');
+		$out .= $button->render();
+
+		return $out;
+	}
+
+	/**
+	 * What to do after the first export of an installation
+	 *
+	 * @return string
+	 *
+	 */
+	protected function renderWhatNext() {
+		$sanitizer = $this->wire()->sanitizer;
+		$path = str_replace($this->wire()->config->paths->root, '/', $this->schemaFiles()->path());
+		$steps = [
+			sprintf($this->_('Commit the `%s` directory to version control, along with the rest of the site.'), $path),
+			$this->schemaFiles()->getSetting('writeBack')
+				? $this->_('Keep editing fields and templates here as usual. Each save updates the file of what you saved, for you to commit.')
+				: $this->_('This installation is in live mode, so fields and templates saved here do not update their files. Export again after changing them, or use dev mode where they are edited.'),
+			$this->_('Deploy the files to the other copies of this site with its code. On a live copy, enable schema files with `mode` set to `live` and install this module.'),
+			$this->_('Open this screen there to review and apply what changed. The first time, each file is linked to the field or template of the same name and nothing else changes.'),
+		];
+		$out = '<h2>' . $this->_('What next') . '</h2><ol>';
+		foreach($steps as $step) $out .= '<li>' . $sanitizer->entitiesMarkdown($step) . '</li>';
+		return $out . '</ol>';
+	}
+
+	/**
+	 * Describe how this installation uses schema files
+	 *
+	 * @return string
+	 *
+	 */
+	protected function renderMode() {
+		$schemaFiles = $this->schemaFiles();
+		$path = str_replace($this->wire()->config->paths->root, '/', $schemaFiles->path());
+		$path = '<code>' . $this->wire()->sanitizer->entities($path) . '</code>';
+		if($schemaFiles->getSetting('writeBack')) {
+			$mode = $this->_('Saving a field or template here updates its file in %s.');
+		} else {
+			$mode = $this->_('Schema files are read from %s. A field or template changed here is reported, and its file is left as it is.');
+		}
+		$name = $schemaFiles->getSetting('mode');
+		if($name === 'dev') {
+			$label = $this->_('Dev mode');
+		} else {
+			$label = $this->_('Live mode');
+		}
+		$detail = "\$config->schemaFiles: 'mode' => '$name'";
+		if($schemaFiles->getSetting('writeBack') !== ($name === 'dev')) {
+			$detail .= ", 'writeBack' => " . ($schemaFiles->getSetting('writeBack') ? 'true' : 'false');
+		}
+		return "<strong>$label.</strong> " . sprintf($mode, $path) . ' <span class="detail">(' . $detail . ')</span>';
+	}
+
+	/**
+	 * What to show when schema files are not enabled
+	 *
+	 * @return string
+	 *
+	 */
+	protected function renderDisabled() {
+		$out = '<h2>' . $this->_('Schema files are not enabled') . '</h2>';
+		$out .= '<p>' . $this->_('Schema files keep each field and template as a file in /site/schema/, so that they can be kept in version control and deployed with the site. The feature is experimental.') . '</p>';
+		$out .= '<p>' . $this->_('To enable it, add one of the following to /site/config.php. Use the first where fields and templates are edited, and the second where the files are deployed to and applied, such as a live or staging site.') . '</p>';
+		$out .= "<pre>\$config->schemaFiles = [ 'enabled' => true, 'mode' => 'dev' ];</pre>";
+		$out .= "<pre>\$config->schemaFiles = [ 'enabled' => true, 'mode' => 'live' ];</pre>";
+		return $out;
+	}
+
+	/**
+	 * Render the name of an item, linked to where it is edited when it is in the database
+	 *
+	 * @param array $item
+	 * @return string
+	 *
+	 */
+	protected function renderItemName(array $item) {
+		$name = $this->wire()->sanitizer->entities($item['name']);
+		$object = $item['item'];
+		if(!$object || !$object->id) return $name;
+		$url = $this->wire()->config->urls->admin . 'setup/' . ($item['kind'] === 'template' ? 'template' : 'field') . "/edit?id=$object->id";
+		return "<a href='$url'>$name</a>";
+	}
+
+	/**
+	 * Render the settings that differ between an item's file and the database
+	 *
+	 * @param array $item Item from SchemaFiles::getItems()
+	 * @return array Lines of markup, none when the item is in sync or is not in both places
+	 *
+	 */
+	protected function renderDiff(array $item) {
+		$lines = [];
+		if($item['fileData'] === null || $item['dbData'] === null || $item['status'] === SchemaFiles::statusSynced) return $lines;
+		$sanitizer = $this->wire()->sanitizer;
+		$labelDatabase = $this->_('database');
+		$labelFile = $this->_('file');
+		foreach($this->schemaFiles()->getDiff($item) as $d) {
+			$key = '<code>' . $sanitizer->entities($d['key']) . '</code>: ';
+			$list = $this->renderListDiff($d['db'], $d['file']);
+			if($list !== '') {
+				$lines[] = $key . $list;
+			} else {
+				$lines[] = $key .
+					"$labelDatabase " . $this->renderValue($d['db']) . ' &rarr; ' .
+					"$labelFile " . $this->renderValue($d['file']);
+			}
+		}
+		return $lines;
+	}
+
+	/**
+	 * Render the difference between two lists of names as what the file adds and removes
+	 *
+	 * @param mixed $db
+	 * @param mixed $file
+	 * @return string Blank when either is not a list of strings or numbers
+	 *
+	 */
+	protected function renderListDiff($db, $file) {
+		foreach([ $db, $file ] as $list) {
+			if(!is_array($list) || array_keys($list) !== range(0, count($list) - 1)) return '';
+			foreach($list as $value) if(!is_string($value) && !is_int($value)) return '';
+		}
+		$sanitizer = $this->wire()->sanitizer;
+		$parts = [];
+		$added = array_diff($file, $db);
+		$removed = array_diff($db, $file);
+		if(count($added)) $parts[] = $this->_('file adds') . ' <code>' . $sanitizer->entities(implode(', ', $added)) . '</code>';
+		if(count($removed)) $parts[] = $this->_('file removes') . ' <code>' . $sanitizer->entities(implode(', ', $removed)) . '</code>';
+		if(!count($parts)) $parts[] = $this->_('file has another order') . ' <code>' . $sanitizer->entities(implode(', ', $file)) . '</code>';
+		return implode(', ', $parts);
+	}
+
+	/**
+	 * Render a setting's value in short form
+	 *
+	 * @param mixed $value
+	 * @return string
+	 *
+	 */
+	protected function renderValue($value) {
+		if($value === null) return '<em>' . $this->_('(none)') . '</em>';
+		$str = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		if(mb_strlen($str) > 120) $str = mb_substr($str, 0, 120) . '…';
+		return '<code>' . $this->wire()->sanitizer->entities($str) . '</code>';
+	}
+}
