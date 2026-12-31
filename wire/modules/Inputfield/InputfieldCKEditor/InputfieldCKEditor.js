@@ -115,8 +115,12 @@ function ckeResizeEvent(event) {
  */
 function ckeUploadEvent(event) {
 	
-	var xhr = event.data.fileLoader.xhr;
 	var fileLoader = event.data.fileLoader;
+
+	// Leave uploads to other endpoints for CKEditor to handle.
+	if(!/[?&]ckeupload=1(?:[&#]|$)/.test(fileLoader.uploadUrl)) return;
+
+	var xhr = fileLoader.xhr;
 	var settings = ckeGetProcessWireConfig(event.editor);
 	var uploadFieldName = settings ? settings.pwUploadField : '_unknown';
 	var $imageInputfield = $('#Inputfield_' + uploadFieldName); 
@@ -137,10 +141,11 @@ function ckeUploadEvent(event) {
 		// Prevented the default behavior.
 		event.stop();
 	} else {
-		if(typeof settings.error != "undefined" && settings.error.length) {
-			ProcessWire.alert(settings.error);
+		var message = settings.error || 'Unable to find images field for upload';
+		if(typeof ProcessWire.alert == 'function') {
+			ProcessWire.alert(message);
 		} else {
-			ProcessWire.alert('Unable to find images field for upload');
+			window.alert(message);
 		}
 		event.stop();
 		return false;
