@@ -77,15 +77,21 @@ class ProcessSchemaFiles extends Process {
 	 * The files are only compared with the database when they, or the record of what was
 	 * last applied, have changed since this was last checked in the session.
 	 *
+	 * Also points to this screen from the export and import screens of fields and templates.
+	 *
 	 */
 	public function ready() {
 		$config = $this->wire()->config;
+		if(!$this->wire()->user->isSuperuser() || $config->ajax) return;
+		$process = (string) $this->wire()->page->process;
+		if($process === 'ProcessField' || $process === 'ProcessTemplate') {
+			$this->addHookAfter("$process::executeExport", $this, 'hookExportImport');
+			$this->addHookAfter("$process::executeImport", $this, 'hookExportImport');
+		}
 		$settings = $config->schemaFiles;
 		if($settings !== true && (!is_array($settings) || empty($settings['enabled']))) return;
-		if(!$this->wire()->user->isSuperuser() || $config->ajax) return;
 		if($this->wire()->input->requestMethod('POST')) return;
-		$process = $this->wire()->page->process;
-		if($process == $this->className()) return;
+		if($process === $this->className()) return;
 
 		$session = $this->wire()->session;
 		$fingerprint = $this->getFingerprint();
@@ -101,11 +107,38 @@ class ProcessSchemaFiles extends Process {
 		}
 
 		if(!$cached['num']) return;
-		$url = $this->wire()->page->url;
-		foreach($this->wire()->pages->find('template=admin, process=' . $this->className() . ', include=all, limit=1') as $p) $url = $p->url;
+		$url = $this->getUrl();
 		$text = sprintf($this->_n('%d schema file is waiting to be applied.', '%d schema files are waiting to be applied.', $cached['num']), $cached['num']);
 		$link = "<a href='$url'>" . $this->_('Review') . "</a>";
 		$this->warning("$text $link", Notice::allowMarkup | Notice::noGroup);
+	}
+
+	/**
+	 * Get the URL of this screen, for linking to it from elsewhere in the admin
+	 *
+	 * @return string Blank when the module has no page
+	 *
+	 */
+	protected function getUrl() {
+		$page = $this->wire()->pages->get('template=admin, process=' . $this->className() . ', include=all');
+		return $page->id ? $page->url : '';
+	}
+
+	/**
+	 * Hook after the export and import screens of fields and templates, to point to this one
+	 *
+	 * @param HookEvent $event
+	 *
+	 */
+	public function hookExportImport(HookEvent $event) {
+		$url = $this->getUrl();
+		if($url === '' || !is_string($event->return)) return;
+		$text = $this->_('Schema Files is another way to move fields and templates between installations. Each one is kept as a file that deploys with the site, and changes are reviewed before they are applied.');
+		if(!$this->schemaFiles()->enabled()) {
+			$text .= ' ' . $this->_('It is not enabled on this installation, and its screen shows how to enable it.');
+		}
+		$link = "<a href='$url'>" . $this->_('Open Schema Files') . '</a>';
+		$event->return .= "<p class='detail'><i class='fa fa-fw fa-code-fork'></i> $text $link</p>";
 	}
 
 	/**
