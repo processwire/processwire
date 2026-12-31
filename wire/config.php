@@ -2116,27 +2116,31 @@ $config->usePoweredBy = true;
  * the settings you want, as the array in /site/config.php replaces this one.
  * 
  * - `enabled` (bool): Enable schema files? (default=false)
- * - `writeBack` (bool): Update the schema files when a field or template is saved in this
- *    installation? (default=false). Use true where fields and templates are edited (development)
- *    and false where the files are deployed to and applied (staging, production). 
+ * - `mode` (string): Either 'dev' or 'live' (default='live'). Use 'dev' where fields and
+ *   templates are edited, and 'live' where the files are deployed to and applied, which 
+ *   includes a staging site. 
  * - `path` (string): Directory for the schema files, or blank for /site/schema/ (default='')
  * - `fieldtypes` (array): Class names of Fieldtypes to include that have not declared schema
- *    files support themselves, for those that keep all of their settings with the field (default=[])
+ *   files support themselves, for those that keep all of their settings with the field (default=[])
  * 
- * Why `writeBack` matters: when true, this installation is an author of the schema. A field 
- * changed in the admin is written to its file and counts as in sync. On a live site that 
- * means the next deployment of the files overwrites that file, and `schema apply` then 
- * replaces the change that was made in the admin without saying so. When false, the files are
- * only read, the change shows in `schema status` as drift (or conflict, when its file changed
- * as well), and apply leaves the item alone until you export it or apply with `--force`.
+ * What the mode does: in 'dev' mode this installation is an author of the schema. A field or
+ * template saved in the admin is written to its file, for you to commit and deploy. In 'live' 
+ * mode the files are only read. A field changed in the live admin then shows in `schema status` 
+ * as drift (or conflict, when its file changed as well), and apply leaves the item alone until 
+ * you export it or apply with `--force`. Were a live site in 'dev' mode, such a change would be 
+ * written to its file, the next deployment would overwrite that file, and apply would then 
+ * replace the change without saying so.
  * 
  * ~~~~~
- * // development: where fields and templates are edited
- * $config->schemaFiles = [ 'enabled' => true, 'writeBack' => true ];
+ * // where fields and templates are edited
+ * $config->schemaFiles = [ 'enabled' => true, 'mode' => 'dev' ];
  * 
- * // production: where the files are deployed to and applied
- * $config->schemaFiles = [ 'enabled' => true, 'writeBack' => false ];
+ * // where the files are deployed to and applied
+ * $config->schemaFiles = [ 'enabled' => true, 'mode' => 'live' ];
  * ~~~~~
+ * 
+ * The mode decides whether files are written when a field or template is saved. A `writeBack` 
+ * setting (bool) overrides just that, should an installation need it to differ from its mode. 
  * 
  * #pw-internal
  * 
@@ -2146,7 +2150,7 @@ $config->usePoweredBy = true;
  */
 $config->schemaFiles = [
 	'enabled' => false,
-	'writeBack' => false,
+	'mode' => 'live',
 	'path' => '',
 	'fieldtypes' => [],
 ];

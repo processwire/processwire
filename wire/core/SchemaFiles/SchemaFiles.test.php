@@ -23,7 +23,7 @@ class WireTest_SchemaFiles extends WireTest {
 		$config = $this->wire()->config;
 		$this->path = $config->paths->cache . 'WireTestSchemaFiles/';
 		$this->configBefore = $config->schemaFiles;
-		$config->schemaFiles = [ 'enabled' => true, 'writeBack' => true, 'path' => $this->path, 'stateTable' => $this->stateTable ];
+		$config->schemaFiles = [ 'enabled' => true, 'mode' => 'dev', 'path' => $this->path, 'stateTable' => $this->stateTable ];
 		$this->schema = $this->wire(new SchemaFiles());
 		SchemaFiles::hooksOnly($this->schema);
 		$this->cleanup();
@@ -106,6 +106,18 @@ class WireTest_SchemaFiles extends WireTest {
 		$this->check('settings: not enabled unless it says so', [ false, true, '', null ], $get());
 		$config->schemaFiles = false;
 		$this->check('settings: false is disabled', [ false, false, '', null ], $get());
+		// the mode says whether files are written, unless writeBack says otherwise
+		$mode = function($settings) use($config) {
+			$config->schemaFiles = $settings;
+			return $this->schema->getSetting('mode') . ' ' . ($this->schema->getSetting('writeBack') ? 'writes' : 'reads');
+		};
+		$this->check('mode: live unless it says dev', 'live reads', $mode([ 'enabled' => true ]));
+		$this->check('mode: dev writes files', 'dev writes', $mode([ 'enabled' => true, 'mode' => 'dev' ]));
+		$this->check('mode: live reads files', 'live reads', $mode([ 'enabled' => true, 'mode' => 'live' ]));
+		$this->check('mode: an unknown one is live', 'live reads', $mode([ 'enabled' => true, 'mode' => 'development' ]));
+		$this->check('mode: writeBack overrides it', 'live writes', $mode([ 'mode' => 'live', 'writeBack' => true ]));
+		$this->check('mode: writeBack false overrides dev', 'dev reads', $mode([ 'mode' => 'dev', 'writeBack' => false ]));
+		$this->check('mode: writeBack alone implies the mode', 'dev writes', $mode([ 'writeBack' => true ]));
 		$config->schemaFiles = $settings;
 	}
 

@@ -13,7 +13,7 @@
  * The database remains what ProcessWire reads at runtime. Files are written from the
  * database with `export` and written to the database with `apply`. Nothing happens
  * unless the `enabled` setting of `$config->schemaFiles` is true. See /wire/config.php
- * for the settings, and for why `writeBack` should be false on a live site.
+ * for the settings, and for what the `mode` of an installation means.
  *
  * ~~~~~
  * php index.php schema status
@@ -138,7 +138,8 @@ class SchemaFiles extends Wire implements CliModule {
 	 */
 	protected $defaults = [
 		'enabled' => false,
-		'writeBack' => false,
+		'mode' => 'live',
+		'writeBack' => null, // null: as the mode says
 		'path' => '',
 		'fieldtypes' => [],
 		'stateTable' => '', // for the tests: another table than schema_state
@@ -160,6 +161,9 @@ class SchemaFiles extends Wire implements CliModule {
 	 * A setting the array does not have has its default value. Boolean true for
 	 * `$config->schemaFiles` is the same as an array with only `enabled` true.
 	 *
+	 * The `mode` is always 'dev' or 'live'. `writeBack` is always a boolean: what the
+	 * setting of that name says when there is one, and otherwise whether the mode is 'dev'.
+	 *
 	 * @param string $key
 	 * @return mixed|null Null when there is no such setting
 	 *
@@ -167,7 +171,18 @@ class SchemaFiles extends Wire implements CliModule {
 	public function getSetting($key) {
 		$settings = $this->wire()->config->schemaFiles;
 		if($settings === true) $settings = [ 'enabled' => true ];
-		if(is_array($settings) && array_key_exists($key, $settings)) return $settings[$key];
+		if(!is_array($settings)) $settings = [];
+		if($key === 'mode') {
+			// 'live' is the mode that changes no files, so it is the one when the setting is not 'dev'
+			if(isset($settings['mode'])) return $settings['mode'] === 'dev' ? 'dev' : 'live';
+			// no mode given: an installation set to write files (as in 3.0.279) is a dev one
+			return isset($settings['writeBack']) && $settings['writeBack'] === true ? 'dev' : 'live';
+		} else if($key === 'writeBack') {
+			// follows the mode, unless the setting is present to say otherwise
+			if(isset($settings['writeBack']) && is_bool($settings['writeBack'])) return $settings['writeBack'];
+			return $this->getSetting('mode') === 'dev';
+		}
+		if(array_key_exists($key, $settings)) return $settings[$key];
 		return isset($this->defaults[$key]) ? $this->defaults[$key] : null;
 	}
 
