@@ -83,7 +83,7 @@ class ProcessWire extends Wire {
 	 * Version revision number
 	 * 
 	 */
-	const versionRevision = 279;
+	const versionRevision = 280;
 
 	/**
 	 * Version suffix string (when applicable)
