@@ -526,6 +526,35 @@ built-in or custom settings (most are supported).
 
 ---
 
+## CLI
+
+Run these read-only commands from the ProcessWire root. Use a field name or ID.
+Run `php index.php fields` for help.
+
+```
+php index.php fields list
+php index.php fields list --type=FieldtypeImage --json
+php index.php fields info title
+php index.php fields info title --template=home --json
+php index.php fields templates title
+```
+
+Append `--json` to any command for structured output.
+
+- `list` returns fields sorted by name, with ID, name, type and label in JSON.
+  The optional filter matches an exact installed Fieldtype class.
+- `info` returns global `settings`, including Fieldtype-specific properties.
+  Supply a template name or ID to also get the `template` name, raw fieldgroup
+  `overrides` and `effective` settings after ProcessWire applies those overrides.
+  An empty overrides list means the template uses the global settings.
+- `templates` lists templates using the field, with ID and name in JSON.
+
+Empty lists are successful. Invalid arguments, unknown names and a template
+that does not use the requested field return exit status 1. JSON errors include
+`status` set to `error` and an `error` message.
+
+---
+
 ## Notes
 
 - Source files: `wire/core/Fields/Fields.php` (the `$fields` manager) and

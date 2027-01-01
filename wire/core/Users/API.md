@@ -10,6 +10,48 @@ extend `PagesType` — a `$pages`-like API scoped to a single page type. The `Us
 
 ---
 
+## CLI
+
+Run `php index.php users`, `php index.php roles` or `php index.php permissions`
+from the ProcessWire root for help. All three provide the same read-only commands.
+
+```
+php index.php users list 'sort=name, limit=20'
+php index.php users count 'roles=editor'
+php index.php users info guest
+php index.php users get guest --fields=id,name,roles.name --json
+php index.php users find 'roles=editor' --fields=id,name,email --formatted --json
+php index.php roles info guest
+php index.php roles find 'sort=name' --fields=name,permissions.name --json
+php index.php permissions get page-view --fields=id,name,title
+```
+
+- `list [selector]` shows IDs and names with role names for users, permission
+  names for roles, or titles for permissions.
+- `count [selector]` returns the total number of matches.
+- `info <name|id|selector>` shows metadata, assignments and field names.
+- `find [selector]` and `get <name|id|selector>` return field values for a
+  collection or one item. Use `--fields=id,name` to select fields. Raw output
+  supports PagesRaw subfields. Use `--formatted` for top-level values with
+  page output formatting enabled.
+
+Each manager applies its own template and parent constraints and uses its normal
+access rules, including hidden and unpublished items. Quote selectors containing
+spaces. Lists and searches default to 50 results. Use `start`, `limit` and
+`sort` in the selector for pagination.
+
+Omitting `--fields` includes all fields except password fields. The CLI excludes
+fields of type `FieldtypePassword` and its subclasses, including custom fields.
+Explicit requests for password fields return an error. Other fields can contain
+private data such as email addresses, so select fields explicitly when sharing output.
+
+Append `--json` for structured results and errors. Collections include `start`,
+`limit`, `total` and an array named `users`, `roles` or `permissions`. Empty
+collections are successful. A missing individual item or an invalid argument
+returns exit status 1 with `status` set to `error` and an `error` message.
+
+---
+
 ## PagesType — shared manager API
 
 `$users`, `$roles`, and `$permissions` (and `$languages`) all extend `PagesType`. The

@@ -354,6 +354,71 @@ available on `$pages`, or if otherwise directed.
 | `$pages->parents`    | `PagesParents`      | Ancestor/parent tree queries         |
 | `$pages->porter`     | `PagesExportImport` | Import/export                        |
 
+## CLI
+
+Run these read-only commands from the ProcessWire root. Run `php index.php pages`
+for help. Quote each selector as a single shell argument.
+
+```
+php index.php pages list
+php index.php pages find 'template=blog-post, sort=-created, start=10, limit=10' --fields=id,title,body,url --json
+php index.php pages count 'template=blog-post'
+php index.php pages info /
+php index.php pages get 1234 --fields=title,body --formatted --json
+php index.php pages get /
+php index.php pages children / 'include=hidden, limit=20'
+```
+
+- `list [selector]` shows page IDs, template names, paths and
+  status flags. Use `sort`, `start` and `limit` in the selector to page through
+  results in a consistent order. The default limit is 50.
+- `find [selector]` returns field values for matching pages with the same
+  pagination and visibility rules as `list`.
+- `count [selector]` reports the total number of matches before pagination.
+  With no selector it uses the same visibility rules as `list`.
+- `info <page>` prints formatted JSON with page metadata,
+  timestamps, total child count and assigned field names. It accepts a page ID,
+  path or selector and uses `$pages->get()` to return the first match regardless
+  of status or access.
+- `get <page>` returns field values for one page using the same lookup rules
+  as `info`.
+- `children <page> [selector]` looks up the parent like `info` and lists direct
+  children in the parent's configured order unless the selector specifies a sort.
+
+Lists, child results and counts follow the usual `$pages->find()` exclusions.
+Use `include=hidden`, `include=unpublished` or `include=all` in the selector
+when needed. The last option also bypasses access checks.
+
+### Selecting field values with find and get
+
+Both commands print JSON. Use `--fields=id,title,body,url` to request specific
+values. Even a single field keeps its name in the result. Omitting `--fields`
+returns native columns and assigned fields. The CLI excludes password fields
+(`FieldtypePassword` and subclasses) from raw and formatted values and from the
+field names in `info`. Explicit requests for password fields return an error.
+Other fields can contain sensitive data. Select fields explicitly when sharing output.
+
+By default values come from `$pages->findRaw()` without output formatting.
+Raw mode supports PagesRaw subfields such as `parent.title`. You can request
+`url` and `path` even when PagePaths is not installed.
+
+Add `--formatted` to read values with page output formatting enabled, including
+any configured text formatters. Use top-level field names, native columns or
+`url`, `path` and `template` in this mode. Stringable objects use their string
+representation. Output formatting is independent of `--json`.
+
+### JSON output
+
+Append `--json` to any command for machine-readable results and errors.
+`list`, `find` and `children` return `start`, `limit`, `total` and a `pages` array.
+`list` and `children` include the ID, name, path, template, unformatted title,
+numeric status and status names for each page. `get` returns one object.
+Counts return a `count` property.
+
+An empty list is successful. A missing page for `info`, `get` or `children`, invalid
+arguments and selector errors return exit status 1 with `status` set to `error`
+and an `error` message in JSON mode.
+
 ## Notes
 
 - `$pages->get()` never excludes pages by status or access — it returns whatever matches,

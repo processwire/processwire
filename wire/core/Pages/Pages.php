@@ -113,7 +113,7 @@
  *
  */
 
-class Pages extends Wire {
+class Pages extends Wire implements CliModule {
 
 	/**
 	 * Max length for page name
@@ -2862,4 +2862,30 @@ class Pages extends Wire {
 	 */
 	public function ___savedPageOrField(Page $page, array $changes = array()) { }
 
+	/** @return PagesCli */
+	protected function cli() {
+		require_once(__DIR__ . '/PagesCli.php');
+		return new PagesCli($this);
+	}
+
+	/**
+	 * Execute a pages command
+	 *
+	 * #pw-internal
+	 * @param array $args
+	 * @return int
+	 */
+	public function executeCli(array $args) {
+		return $this->cli()->executeCli($args);
+	}
+
+	/**
+	 * Get available pages commands
+	 *
+	 * #pw-internal
+	 * @return array
+	 */
+	public function getCliCommands() {
+		return $this->cli()->getCliCommands();
+	}
 }

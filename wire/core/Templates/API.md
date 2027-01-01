@@ -392,6 +392,35 @@ $templates->addHookAfter('fileModified', function(HookEvent $event) {
 
 ---
 
+## CLI
+
+Run these read-only commands from the ProcessWire root. Use a template name or ID.
+Run `php index.php templates` for help.
+
+```
+php index.php templates list
+php index.php templates list --tag=news --json
+php index.php templates info home
+php index.php templates fields home --json
+```
+
+- `list` shows templates alphabetically with their field counts. The optional
+  `--tag` filter matches a single template tag. JSON also includes each
+  template's ID, label, tags and fieldgroup name.
+- `info` prints formatted JSON with template settings, fieldgroup name, field
+  names in template order and the total number of pages using the template.
+  The count includes all page statuses.
+- `fields` shows field names and types in fieldgroup order. Fields with
+  template-specific settings are marked `(overrides)`. JSON also includes
+  each field's ID, label in context and raw overrides. To compare global and
+  effective settings, run `php index.php fields info title --template=home`.
+
+All three commands accept `--json`. Empty lists are successful. Invalid arguments
+and unknown templates return exit status 1. JSON errors include `status` set to
+`error` and an `error` message.
+
+---
+
 ## Notes
 
 - Source files: `wire/core/Templates/Templates.php` (the `$templates` manager) and

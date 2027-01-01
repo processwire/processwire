@@ -32,7 +32,7 @@
  *
  */
 
-class Fields extends WireSaveableItems {
+class Fields extends WireSaveableItems implements CliModule {
 
 	/**
 	 * Instance of FieldsArray
@@ -1737,5 +1737,32 @@ class Fields extends WireSaveableItems {
 	 */
 	public function fieldNameExists($name) {
 		return isset($this->namesToIds[$name]);
+	}
+
+	/** @return FieldsCli */
+	protected function cli() {
+		require_once(__DIR__ . '/FieldsCli.php');
+		return new FieldsCli($this);
+	}
+
+	/**
+	 * Execute a fields command
+	 *
+	 * #pw-internal
+	 * @param array $args
+	 * @return int
+	 */
+	public function executeCli(array $args) {
+		return $this->cli()->executeCli($args);
+	}
+
+	/**
+	 * Get available fields commands
+	 *
+	 * #pw-internal
+	 * @return array
+	 */
+	public function getCliCommands() {
+		return $this->cli()->getCliCommands();
 	}
 }

@@ -295,6 +295,7 @@ class PagesRawFinder extends Wire {
 		'objects' => false, 
 		'entities' => false,
 		'nulls' => false,
+		'excludePasswordFields' => false,
 		'findOne' => false,
 		'flat' => false,
 		'page_reference_status' => null,
@@ -1097,6 +1098,8 @@ class PagesRawFinder extends Wire {
 	 *
 	 */
 	protected function findCustomField(Field $field, array $cols) {
+		// Also applies to nested PagesRaw lookups, which inherit the caller's options.
+		if($this->options['excludePasswordFields'] && $field->type instanceof FieldtypePassword) return;
 
 		$database = $this->wire()->database;
 		$sanitizer = $this->wire()->sanitizer;
@@ -1977,6 +1980,7 @@ class PagesRawFinder extends Wire {
 					if(!$template) continue;
 					$emptyValue = array();
 					foreach($template->fieldgroup as $field) {
+						if($this->options['excludePasswordFields'] && $field->type instanceof FieldtypePassword) continue;
 						$emptyValue[$field->name] = null;
 					}
 					$emptyValues[$tid] = $emptyValue;
