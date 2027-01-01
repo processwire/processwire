@@ -19,7 +19,7 @@
  *
  */
 
-class Users extends PagesType implements CliModule {
+class Users extends PagesType {
 
 	/**
 	 * Current user

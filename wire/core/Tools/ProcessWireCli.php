@@ -318,6 +318,7 @@ class ProcessWireCli extends Wire {
 			} else if($moduleName instanceof CliModule) {
 				if($cliName && $cliName !== 'all' && $varName != $cliName && $cliName !== wireClassName($moduleName)) continue;
 				$info = [ 'cli' => $varName, 'title' => wireClassName($moduleName), 'summary' => '' ];
+				if(!empty($this->addCli[$varName]['title'])) $info['title'] = $this->addCli[$varName]['title'];
 				$isModule = false;
 			}
 			
@@ -335,7 +336,7 @@ class ProcessWireCli extends Wire {
 					if($cliName) {
 						$commands = $module->getCliCommands();
 					} else {
-						$commands[$info['cli']] = "$moduleName commands";
+						$commands[$info['cli']] = isset($this->addCli[$varName]) ? $info['title'] : "$moduleName commands";
 					}
 				}
 			}

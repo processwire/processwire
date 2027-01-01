@@ -846,6 +846,13 @@ class ProcessWire extends Wire {
 			$cli = new ProcessWireCli($this);
 			$cli->addCli('docs', 'WireApiDocs', 'ProcessWire API docs');
 			$cli->addCli('request', 'WireCliRequest', 'Run a URL as a web request');
+			$cli->addCli('pages', 'PagesCli', 'Find, inspect, create, update and trash pages');
+			$cli->addCli('fields', 'FieldsCli', 'Inspect fields');
+			$cli->addCli('templates', 'TemplatesCli', 'Inspect templates');
+			$cli->addCli('users', 'UsersCli', 'Find and inspect users');
+			$cli->addCli('roles', 'RolesCli', 'Find and inspect roles');
+			$cli->addCli('permissions', 'PermissionsCli', 'Find and inspect permissions');
+			$cli->addCli('logs', 'WireLogCli', 'Read log files');
 			if($useSchemaFiles) $cli->addCli('schema', 'SchemaFiles', 'Schema files (experimental)');
 			$cli->execute();
 		}

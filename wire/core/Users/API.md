@@ -40,9 +40,11 @@ access rules, including hidden and unpublished items. Quote selectors containing
 spaces. Lists and searches default to 50 results. Use `start`, `limit` and
 `sort` in the selector for pagination.
 
-Omitting `--fields` includes all fields except password fields. The CLI excludes
-fields of type `FieldtypePassword` and its subclasses, including custom fields.
-Explicit requests for password fields return an error. Other fields can contain
+Omitting `--fields` includes all fields except password fields and the two-factor
+authentication field. The CLI excludes fields of type `FieldtypePassword` and its
+subclasses, including custom fields, and the `tfa_type` field, which holds each
+user's two-factor type and secret. Explicit requests for those fields return an
+error. Other fields can contain
 private data such as email addresses, so select fields explicitly when sharing output.
 
 Append `--json` for structured results and errors. Collections include `start`,

@@ -1584,22 +1584,41 @@ class WireApiDocs extends Wire implements CliModule {
 	 * #pw-internal
 	 *
 	 * @param array $args Command line arguments passed, excluding module/cli name
+	 * @return int Exit status, 0 for success or 1 for error
 	 *
 	 */
 	public function executeCli(array $args) {
-		if(empty($args)) return;
+		// --json and --text are alternatives to the -json and -text command name suffixes
+		$useJson = in_array('--json', $args, true);
+		$useText = in_array('--text', $args, true);
+		if($useJson || $useText) $args = array_values(array_diff($args, [ '--json', '--text' ]));
 		
-		$out = 'Not found';
+		if(empty($args)) return 0;
+		
+		$out = '';
 		$invalid = 'Invalid syntax';
 		$error = false;
 		$action = strtolower($args[0]);
 		
-		if(substr($action, -5) !== '-text') {
-			$action .= '-json';
-			$useStr = false;
-		} else {
+		if(substr($action, -5) === '-text') {
+			$action = substr($action, 0, -5);
 			$useStr = true;
+		} else {
+			if(substr($action, -5) === '-json') $action = substr($action, 0, -5);
+			$useStr = false;
 		}
+		
+		if($useText) $useStr = true;
+		if($useJson) $useStr = false;
+		
+		if($useJson && $useText) {
+			// asking for both is invalid: empty action matches no command below
+			$out = $invalid;
+			$action = '';
+		} else {
+			$action .= $useStr ? '-text' : '-json';
+		}
+		
 		switch($action) {
 			case 'list-text': 
 				$out = $this->get($args[1] ?? ''); 
@@ -1746,7 +1765,7 @@ class WireApiDocs extends Wire implements CliModule {
 		
 		echo $out;
 		
-		if($error) exit(1);
+		return $error ? 1 : 0;
 	}
 	
 	/**
@@ -1783,8 +1802,9 @@ class WireApiDocs extends Wire implements CliModule {
 			'groups <class>' => 'Get #pw-summary-[group] descriptions for a class',
 			'vars' => 'List all API variables and the classes they represent',
 			':note' => [
-				'WireApiDocs commands return JSON by default. To make command return plain text (not JSON),',
-				'append `-text` to the command name, i.e. `list-text`',
+				'WireApiDocs commands return JSON by default. To make a command return plain text (not JSON),',
+				'append --text, or append `-text` to the command name, i.e. `list --text` or `list-text`.',
+				'Appending --json is also accepted, for consistency with other commands.',
 			],
 		];
 	}

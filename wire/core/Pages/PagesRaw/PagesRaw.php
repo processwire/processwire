@@ -295,7 +295,7 @@ class PagesRawFinder extends Wire {
 		'objects' => false, 
 		'entities' => false,
 		'nulls' => false,
-		'excludePasswordFields' => false,
+		'excludePasswordFields' => false, // leave out password and two-factor fields? (internal, 3.0.280+)
 		'findOne' => false,
 		'flat' => false,
 		'page_reference_status' => null,
@@ -1090,6 +1090,21 @@ class PagesRawFinder extends Wire {
 	}
 
 	/**
+	 * Is given field one that the 'excludePasswordFields' option leaves out?
+	 *
+	 * That is any password field, and the field holding a user’s two-factor authentication
+	 * type, since its table also holds the two-factor secret.
+	 *
+	 * @param Field $field
+	 * @return bool
+	 * @since 3.0.280
+	 *
+	 */
+	protected function isPasswordField(Field $field) {
+		return $field->type instanceof FieldtypePassword || $field->name === Tfa::userFieldName;
+	}
+
+	/**
 	 * Find raw custom field
 	 *
 	 * @param Field $field
@@ -1098,8 +1113,8 @@ class PagesRawFinder extends Wire {
 	 *
 	 */
 	protected function findCustomField(Field $field, array $cols) {
-		// Also applies to nested PagesRaw lookups, which inherit the caller's options.
-		if($this->options['excludePasswordFields'] && $field->type instanceof FieldtypePassword) return;
+		// also applies to nested PagesRaw lookups, which inherit the caller's options
+		if($this->options['excludePasswordFields'] && $this->isPasswordField($field)) return;
 
 		$database = $this->wire()->database;
 		$sanitizer = $this->wire()->sanitizer;
@@ -1980,7 +1995,7 @@ class PagesRawFinder extends Wire {
 					if(!$template) continue;
 					$emptyValue = array();
 					foreach($template->fieldgroup as $field) {
-						if($this->options['excludePasswordFields'] && $field->type instanceof FieldtypePassword) continue;
+						if($this->options['excludePasswordFields'] && $this->isPasswordField($field)) continue;
 						$emptyValue[$field->name] = null;
 					}
 					$emptyValues[$tid] = $emptyValue;

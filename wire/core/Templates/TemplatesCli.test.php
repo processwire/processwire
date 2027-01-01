@@ -8,7 +8,8 @@ class WireTest_TemplatesCli extends WireTest {
 
 	public function execute() {
 		$templates = $this->wire()->templates;
-		$this->check('Templates supplies CLI commands', true, $templates instanceof CliModule);
+		$this->check('TemplatesCli is a CliModule', true, $this->wire(new TemplatesCli()) instanceof CliModule);
+		$this->check('$templates is not a CliModule', false, $templates instanceof CliModule);
 		$home = $templates->get('home');
 		$list = $this->command([ 'list' ]);
 		$names = array_column($list, 'name');
@@ -66,7 +67,7 @@ class WireTest_TemplatesCli extends WireTest {
 		if($json) $args[] = '--json';
 		ob_start();
 		try {
-			$status = $this->wire()->templates->executeCli($args);
+			$status = $this->wire(new TemplatesCli())->executeCli($args);
 		} finally {
 			$output = ob_get_clean();
 		}

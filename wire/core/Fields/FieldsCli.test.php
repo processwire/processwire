@@ -8,7 +8,8 @@ class WireTest_FieldsCli extends WireTest {
 
 	public function execute() {
 		$fields = $this->wire()->fields;
-		$this->check('Fields supplies CLI commands', true, $fields instanceof CliModule);
+		$this->check('FieldsCli is a CliModule', true, $this->wire(new FieldsCli()) instanceof CliModule);
+		$this->check('$fields is not a CliModule', false, $fields instanceof CliModule);
 		$title = $fields->get('title');
 		$rows = explode("\n", $this->command([ 'list' ], 0, false));
 		$columns = [];
@@ -61,7 +62,7 @@ class WireTest_FieldsCli extends WireTest {
 		if($json) $args[] = '--json';
 		ob_start();
 		try {
-			$status = $this->wire()->fields->executeCli($args);
+			$status = $this->wire(new FieldsCli())->executeCli($args);
 		} finally {
 			$output = ob_get_clean();
 		}

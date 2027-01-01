@@ -1,19 +1,34 @@
 <?php namespace ProcessWire;
 
 /**
- * Read-only CLI commands for $templates
+ * ProcessWire Templates CLI
+ *
+ * #pw-summary Read-only command line commands for inspecting templates, their settings and fields.
+ * #pw-body =
+ * ~~~~~
+ * php index.php templates list
+ * php index.php templates list --tag=news --json
+ * php index.php templates info home
+ * php index.php templates fields home
+ * ~~~~~
+ * #pw-body
+ *
+ * ProcessWire 3.x, Copyright 2027 by Ryan Cramer
+ * https://processwire.com
+ *
+ * @since 3.0.280
  *
  */
-class TemplatesCli {
+class TemplatesCli extends Wire implements CliModule {
 
-	/** @var Templates */
-	protected $templates;
-
-	public function __construct(Templates $templates) {
-		$this->templates = $templates;
-	}
-
-	/** @return array */
+	/**
+	 * Get array of allowed commands
+	 *
+	 * #pw-internal
+	 *
+	 * @return array
+	 *
+	 */
 	public function getCliCommands() {
 		return [
 			':description' => 'Inspect templates, settings and field assignments.',
@@ -25,15 +40,20 @@ class TemplatesCli {
 	}
 
 	/**
-	 * @param array $args
-	 * @return int
+	 * Execute given command
+	 *
+	 * #pw-internal
+	 *
+	 * @param array $args Command line arguments, excluding the `templates` command name
+	 * @return int Exit status, 0 for success or 1 for error
+	 *
 	 */
 	public function executeCli(array $args) {
 		$json = in_array('--json', $args, true);
 		$args = array_values(array_diff($args, [ '--json' ]));
 		$command = strtolower(array_shift($args) ?? '');
 		$arg = $args[0] ?? '';
-		$sanitizer = $this->templates->wire()->sanitizer;
+		$sanitizer = $this->wire()->sanitizer;
 
 		try {
 			if(isset($args[1])) throw new WireException("Unexpected argument for templates $command: $args[1]");
@@ -44,7 +64,7 @@ class TemplatesCli {
 			} else if($command === 'info' || $command === 'fields') {
 				if($arg === '') throw new WireException("Missing required <template> for templates $command");
 				if(strpos($arg, '--') === 0) throw new WireException("Unexpected option for templates $command: $arg");
-				$template = $sanitizer->templateName($arg) === $arg ? $this->templates->get($arg) : null;
+				$template = $sanitizer->templateName($arg) === $arg ? $this->wire()->templates->get($arg) : null;
 				if(!$template instanceof Template) throw new WireException("Template not found: $arg");
 				$data = $command === 'info' ? $this->info($template) : $this->fields($template);
 			} else {
@@ -65,12 +85,15 @@ class TemplatesCli {
 	}
 
 	/**
-	 * @param string $tag
+	 * Get the data for the list command
+	 *
+	 * @param string $tag Tag to limit the list to, or blank for all
 	 * @return array
+	 *
 	 */
 	protected function listTemplates($tag) {
 		$list = [];
-		foreach($this->templates as $template) {
+		foreach($this->wire()->templates as $template) {
 			if($tag !== '' && !$template->hasTag($tag)) continue;
 			$list[$template->name] = [
 				'id' => $template->id,
@@ -86,18 +109,21 @@ class TemplatesCli {
 	}
 
 	/**
+	 * Get the data for the info command
+	 *
 	 * @param Template $template
 	 * @return array
+	 *
 	 */
 	protected function info(Template $template) {
 		$settings = $template->getTableData();
 		$data = $settings['data'];
 		unset($settings['data']);
-		// Omit runtime properties such as _lazy.
+		// omit runtime properties such as _lazy
 		foreach($data as $key => $value) {
 			if(strpos($key, '_') === 0) unset($data[$key]);
 		}
-		// Keep the readable sort field name instead of its storage ID.
+		// keep the readable sort field name rather than its storage ID
 		$data['sortfield'] = $template->sortfield;
 		$names = [];
 		foreach($template->fieldgroup as $field) $names[] = $field->name;
@@ -105,13 +131,16 @@ class TemplatesCli {
 			'settings' => $settings + $data,
 			'fieldgroup' => $template->fieldgroup->name,
 			'fields' => $names,
-			'numPages' => $this->templates->getNumPages($template),
+			'numPages' => $this->wire()->templates->getNumPages($template),
 		];
 	}
 
 	/**
+	 * Get the data for the fields command
+	 *
 	 * @param Template $template
 	 * @return array
+	 *
 	 */
 	protected function fields(Template $template) {
 		$group = $template->fieldgroup;
@@ -129,9 +158,12 @@ class TemplatesCli {
 	}
 
 	/**
+	 * Render the data from a list or fields command as text
+	 *
 	 * @param array $items
-	 * @param string $command
+	 * @param string $command Either 'list' or 'fields'
 	 * @return string
+	 *
 	 */
 	protected function renderList(array $items, $command) {
 		if(!$items) return $command === 'list' ? 'No matching templates.' : 'No fields assigned.';

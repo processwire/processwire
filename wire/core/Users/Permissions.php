@@ -19,7 +19,7 @@
  * @method Permission new($options = []) Create new Permission instance in memory (3.0.249+)
  * 
  */
-class Permissions extends PagesType implements CliModule {
+class Permissions extends PagesType {
 	
 	const cacheName = 'Permissions.names';
 

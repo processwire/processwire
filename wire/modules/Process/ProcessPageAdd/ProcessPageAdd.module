@@ -631,12 +631,8 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 
 		foreach($allTemplates as $t) {
 			
-			if($t->noParents == -1) {
-				// only 1 of this type allowed
-				if($t->getNumPages() > 0) continue;
-			} else if($t->noParents) {
-				continue;
-			}
+			// no new pages allowed, or only 1 of this type allowed and it exists
+			if(!$t->allowNewPages()) continue;
 			if(!$this->isCreatableTemplate($t, $parent)) continue;
 
 			if(count($allParents) == 1) {
@@ -756,17 +752,8 @@ class ProcessPageAdd extends Process implements ConfigurableModule, WirePageEdit
 		$templates = $this->getAllowedTemplates($parent);
 		$allowed = isset($templates[$template->id]); 
 		if($allowed && $parent) {
-			if(count($parent->template->childTemplates) && !in_array($template->id, $parent->template->childTemplates)) {
-				$allowed = false;
-			} else if($parent->template->noChildren) {
-				$allowed = false;
-			} else if(count($template->parentTemplates) && !in_array($parent->template->id, $template->parentTemplates)) {
-				$allowed = false;
-			} else if($template->noParents == -1) {
-				$allowed = $template->getNumPages() == 0;
-			} else if($template->noParents) {
-				$allowed = false;
-			}
+			// family settings of the parent and the new page template
+			$allowed = $this->wire()->templates->allowRelationship($parent, $template, [ 'verbose' => false ]);
 		}
 		return $allowed;
 	}

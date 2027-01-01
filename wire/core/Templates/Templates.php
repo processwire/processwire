@@ -21,7 +21,7 @@
  * @method Template new($name, $settings = []) Create and save new Template and Fieldgroup. (3.0.258) #pw-advanced
  *
  */
-class Templates extends WireSaveableItems implements CliModule {
+class Templates extends WireSaveableItems {
 
 	/**
 	 * Reference to all the Fieldgroups
@@ -1177,47 +1177,65 @@ class Templates extends WireSaveableItems implements CliModule {
 	}
 
 	/**
-	 * FUTURE USE: Is the parent/child relationship allowed?
-	 * 
+	 * Do family settings allow the given parent/child relationship?
+	 *
+	 * This applies the family settings of the two templates: whether the parent template allows children,
+	 * which child and parent templates each allows, and whether the child template allows new pages or
+	 * allows its pages to move. It does not consider user access.
+	 *
 	 * By default this method returns an associative array containing the following:
-	 * 
+	 *
 	 *  - `allowed` (bool): Is the relationship allowed?
-	 *  - `reasons` (array): Array of strings containing reasons why relationship is or is not allowed. 
-	 * 
-	 * If you specify the `false` for the `verbose` option then this method just returns a boolean.
+	 *  - `reasons` (array): Array of strings containing reasons why relationship is or is not allowed.
+	 *
+	 * If you specify `false` for the `verbose` option then this method just returns a boolean.
+	 *
+	 * A child given as a Template, or as a Page that is not saved yet, is taken to be a new page, so
+	 * the “no new pages” and “only one page” settings of its template apply. A child given as an existing
+	 * Page is taken to be moving to the parent, so the “no move” setting of its template applies, unless
+	 * it already has that parent. Moving an existing page uses the same rules as `$pages->save()`.
+	 *
+	 * ~~~~~
+	 * $result = $templates->allowRelationship($pages->get('/blog/'), $templates->get('blog-post'));
+	 * if(!$result['allowed']) echo implode("\n", $result['reasons']);
+	 * ~~~~~
+	 *
+	 * #pw-group-family
 	 *
 	 * @param Template|Page $parent Parent Template or Page to test.
 	 * @param Template|Page $child Child Template or Page to test.
 	 * @param array $options Options to modify default behavior:
-	 *  - `verbose` (bool): Return verbose array. When false, returns boolean rather than array (default=true). 
+	 *  - `verbose` (bool): Return verbose array. When false, returns boolean rather than array (default=true).
 	 *  - `strict` (bool): Disallow relationships that do not match rules, even if relationship already exists (default=false).
-	 *     Note that this option only applies if method is given Page objects rather than Template objects. 
+	 *     Note that this option only applies if method is given Page objects rather than Template objects.
 	 * @return array|bool Returns associative array by default, or bool if the verbose option is false.
 	 * @throws WireException if given invalid argument
+	 * @since 3.0.280
 	 *
+	 */
 	public function allowRelationship($parent, $child, array $options = array()) {
-		
+
 		$defaults = array(
-			'verbose' => true, 
-			'strict' => false, 
+			'verbose' => true,
+			'strict' => false,
 		);
-	
+
 		$options = array_merge($defaults, $options);
 		$parentPage = null;
 		$childPage = null;
-		
+
 		if($child instanceof Template) {
 			$childTemplate = $child;
-		} else if($child instanceof Page) {
+		} else if($child instanceof Page && $child->template) {
 			$childPage = $child;
 			$childTemplate = $child->template;
 		} else {
 			throw new WireException('Invalid argument for child');
 		}
-		
+
 		if($parent instanceof Template) {
 			$parentTemplate = $parent;
-		} else if($parent instanceof Page) {
+		} else if($parent instanceof Page && $parent->template) {
 			$parentPage = $parent;
 			$parentTemplate = $parent->template;
 		} else {
@@ -1226,9 +1244,11 @@ class Templates extends WireSaveableItems implements CliModule {
 
 		$reasonsNo = array();
 		$reasonsYes = array();
-		$isAlreadyParent = $parentPage && $childPage && $childPage->parent_id == $parentPage->id;
+		$isNew = !$childPage || !$childPage->id;
+		$hasParent = $parentPage && $childPage && $childPage->id && $childPage->parent_id === $parentPage->id;
+		$isAlreadyParent = $hasParent;
 		$isAlreadyParentNote = "parent/child allowed because relationship already exists";
-		
+
 		if($isAlreadyParent) {
 			if($options['strict']) {
 				// in strict mode, existing relationships are ignored and we stick only to the rules
@@ -1239,85 +1259,68 @@ class Templates extends WireSaveableItems implements CliModule {
 		}
 
 		if($parentTemplate->noChildren) {
-			$reason = "Parent template “$parentTemplate” specifies “no children”";
+			$reason = "Parent template “{$parentTemplate->name}” specifies “no children”";
 			if($isAlreadyParent) {
 				$reasonsYes[] = "$reason - $isAlreadyParentNote";
 			} else {
 				$reasonsNo[] = $reason;
 			}
 		}
-		
-		if($childTemplate->noMove) {
-			$reason = "Child template “$childTemplate” specifies “no move”";
-			if($isAlreadyParent) {
-				$reasonsYes[] = "$reason - $isAlreadyParentNote";
-			} else {
-				$reasonsNo[] = $reason;
+
+		if($isNew) {
+			// new page: “no new pages” (noParents=1) or “only one page” (noParents=-1)
+			if(!$childTemplate->allowNewPages()) {
+				if(((int) $childTemplate->noParents) < 0) {
+					$reasonsNo[] = "Child template “{$childTemplate->name}” allows only one page, which already exists";
+				} else {
+					$reasonsNo[] = "Child template “{$childTemplate->name}” does not allow new pages";
+				}
+			}
+		} else if($childTemplate->noMove && !$hasParent) {
+			// existing page that would move: as when saving, a move to or from the trash is the exception
+			$isSystem = $childPage->hasStatus(Page::statusSystem) || $childPage->hasStatus(Page::statusSystemID);
+			$isTrash = ($parentPage && $parentPage->isTrash()) || $childPage->isTrash();
+			if($isSystem || !$isTrash) {
+				$reasonsNo[] = "Child template “{$childTemplate->name}” specifies “no move”";
 			}
 		}
-		
-		if($childTemplate->noParents > 0) {
-			$reason = "Child template “$childTemplate” specifies “no parents” option";
-			if($isAlreadyParent) {
-				$reasonsYes[] = "$reason - $isAlreadyParentNote";
-			} else {
-				$reasonsNo[] = $reason;
-			}
-		} 
-		
-		if(count($parentTemplate->childTemplates)) { 
+
+		if(count($parentTemplate->childTemplates)) {
 			if(in_array($childTemplate->id, $parentTemplate->childTemplates)) {
-				$reasonsYes[] = "Parent template “$parentTemplate” specifically allows children of “$childTemplate”";
+				$reasonsYes[] = "Parent template “{$parentTemplate->name}” specifically allows children of “{$childTemplate->name}”";
 			} else {
-				$reasonsNo[] = "Parent template “$parentTemplate” does not allow children using template “$childTemplate”";
+				$reason = "Parent template “{$parentTemplate->name}” does not allow children using template “{$childTemplate->name}”";
+				if($isAlreadyParent) {
+					$reasonsYes[] = "$reason - $isAlreadyParentNote";
+				} else {
+					$reasonsNo[] = $reason;
+				}
 			}
-		} 
-		
-		if(count($childTemplate->parentTemplates)) { 
+		}
+
+		if(count($childTemplate->parentTemplates)) {
 			if(in_array($parentTemplate->id, $childTemplate->parentTemplates)) {
-				$reasonsYes[] = "Child template “$childTemplate” specifically allows parents using template “$parentTemplate”";
+				$reasonsYes[] = "Child template “{$childTemplate->name}” specifically allows parents using template “{$parentTemplate->name}”";
 			} else {
-				$reasonsNo[] = "Child template “$childTemplate” does not allow parents using template “$parentTemplate”";
+				$reason = "Child template “{$childTemplate->name}” does not allow parents using template “{$parentTemplate->name}”";
+				if($isAlreadyParent) {
+					$reasonsYes[] = "$reason - $isAlreadyParentNote";
+				} else {
+					$reasonsNo[] = $reason;
+				}
 			}
 		}
 
 		$allowed = count($reasonsNo) ? false : true;
-		
+
 		if($options['verbose']) {
 			return array(
 				'allowed' => $allowed,
-				'reasons' => $allowed ? $reasonsYes : $reasonsNo, 
+				'reasons' => $allowed ? $reasonsYes : $reasonsNo,
 			);
 		}
-		
-		return $allowed; 
-	}
-	 */
 
-	/** @return TemplatesCli */
-	protected function cli() {
-		require_once(__DIR__ . '/TemplatesCli.php');
-		return new TemplatesCli($this);
+		return $allowed;
 	}
-
-	/**
-	 * Execute a templates command
-	 *
-	 * #pw-internal
-	 * @param array $args
-	 * @return int
-	 */
-	public function executeCli(array $args) {
-		return $this->cli()->executeCli($args);
-	}
-
-	/**
-	 * Get available templates commands
-	 *
-	 * #pw-internal
-	 * @return array
-	 */
-	public function getCliCommands() {
-		return $this->cli()->getCliCommands();
-	}
+	
 }

@@ -194,8 +194,27 @@ php index.php docs methods <class>           # list public methods
 php index.php docs method <class> <method>   # details for a single method (JSON)
 ```
 
-Commands return JSON by default. Append `-text` to any command name for plain text output,
-e.g. `php index.php docs list-text` or `php index.php docs get-text Pages`.
+Commands return JSON by default. Append `--text` for plain text output, e.g.
+`php index.php docs list --text` or `php index.php docs get Pages --text` (a `-text` suffix
+on the command name does the same: `docs get-text Pages`). `--json` is accepted too.
+
+### Inspecting a site via CLI
+
+These commands show what a site contains without writing PHP. Each accepts `--json`,
+and each prints its options when run without arguments. All are read-only except
+`pages new`, `pages update` and `pages trash`:
+
+```
+php index.php pages find 'template=blog-post, limit=10' --fields=id,title,url --json
+php index.php pages info /about/                       # page metadata and field names
+php index.php templates fields home                    # fields of a template
+php index.php fields info title --template=home        # field settings and overrides
+php index.php users list                               # also: roles, permissions
+php index.php logs get errors --since=1h               # recent log entries
+php index.php pages new 'template=blog-post, parent=/blog/, title=Hello'    # writes
+php index.php pages update 1234 'title=New title' --dry-run                 # writes (without --dry-run)
+php index.php pages trash 1234 --dry-run                                    # writes (without --dry-run)
+```
 
 ### Testing a URL via CLI
 

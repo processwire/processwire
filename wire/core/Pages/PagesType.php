@@ -767,30 +767,4 @@ class PagesType extends Wire implements \IteratorAggregate, \Countable {
 	 */
 	public function ___deleted(Page $page) { }
 
-	/**
-	 * Lazy CLI handler for managers that opt in by implementing CliModule.
-	 *
-	 * @return PagesTypeCli
-	 */
-	protected function cli() {
-		require_once(__DIR__ . '/PagesTypeCli.php');
-		return new PagesTypeCli($this);
-	}
-
-	/**
-	 * #pw-internal
-	 * @param array $args
-	 * @return int
-	 */
-	public function executeCli(array $args) {
-		return $this->cli()->executeCli($args);
-	}
-
-	/**
-	 * #pw-internal
-	 * @return array
-	 */
-	public function getCliCommands() {
-		return $this->cli()->getCliCommands();
-	}
 }

@@ -347,14 +347,18 @@ php index.php docs groups <class>                      #pw-group summary descrip
 php index.php docs vars                                All API variables and their class names
 ```
 
-Commands return JSON by default. Append `-text` to any command name for plain-text output:
+Commands return JSON by default. For plain-text output append `--text`, or append `-text`
+to the command name. The two are equivalent:
 
 ```
-php index.php docs list-text
-php index.php docs get-text Pages
+php index.php docs list --text
+php index.php docs get Pages --text
 php index.php docs toc-text Sanitizer
 php index.php docs methods-text WireCache
 ```
+
+`--json` is also accepted (as is a `-json` suffix), so that a `--json` flag works the same
+here as with other ProcessWire commands. Using `--json` and `--text` together is an error.
 
 ---
 

@@ -25,6 +25,98 @@ class WireTest_Templates extends WireTest {
 		$this->testCreateSaveDelete();
 		$this->testRawAndFresh();
 		$this->testExportImport();
+		$this->testAllowRelationship();
+	}
+
+	/**
+	 * Test the allowRelationship() method, using family settings that are set for the test but not saved
+	 *
+	 */
+	protected function testAllowRelationship() {
+		$templates = $this->wire()->templates;
+		$pages = $this->wire()->pages;
+		$home = $pages->get('/');
+		$child = $home->children('include=all')->first();
+		if(!$child || !$child->id) return;
+
+		$parentTemplate = $home->template;
+		$childTemplate = $child->template;
+		$settings = [ 'noChildren', 'childTemplates', 'parentTemplates', 'noParents', 'noMove' ];
+		$saved = [];
+		foreach([ $parentTemplate, $childTemplate ] as $template) {
+			foreach($settings as $name) $saved[$template->id][$name] = $template->get($name);
+		}
+		$reset = function() use($parentTemplate, $childTemplate, $settings) {
+			foreach([ $parentTemplate, $childTemplate ] as $template) {
+				foreach($settings as $name) $template->set($name, $name === 'childTemplates' || $name === 'parentTemplates' ? [] : 0);
+			}
+		};
+		$allowed = function($parent, $child, array $options = []) use($templates) {
+			return $templates->allowRelationship($parent, $child, array_merge([ 'verbose' => false ], $options));
+		};
+
+		try {
+			$reset();
+			$result = $templates->allowRelationship($parentTemplate, $childTemplate);
+			$this->check('allowRelationship() returns allowed and reasons', [ 'allowed', 'reasons' ], array_keys($result));
+			$this->check('allowRelationship() allows when no family settings', true, $result['allowed']);
+			$this->check('allowRelationship() verbose=false returns bool', true, $allowed($parentTemplate, $childTemplate));
+
+			$parentTemplate->noChildren = 1;
+			$result = $templates->allowRelationship($parentTemplate, $childTemplate);
+			$this->check('allowRelationship() noChildren disallows', false, $result['allowed']);
+			$this->check('allowRelationship() reason names the parent template', true, strpos($result['reasons'][0], "“{$parentTemplate->name}”") !== false);
+			$this->check('allowRelationship() allows a relationship that exists', true, $allowed($home, $child));
+			$this->check('allowRelationship() strict disallows a relationship that exists', false, $allowed($home, $child, [ 'strict' => true ]));
+			$reset();
+
+			// a template that is neither of the two, as an ID that is not a template is not kept
+			$other = 0;
+			foreach($templates as $template) {
+				if($template->id !== $parentTemplate->id && $template->id !== $childTemplate->id) $other = $template->id;
+			}
+			$parentTemplate->childTemplates = [ $other ];
+			$this->check('allowRelationship() childTemplates disallows another template', false, $allowed($parentTemplate, $childTemplate));
+			$parentTemplate->childTemplates = [ $childTemplate->id ];
+			$this->check('allowRelationship() childTemplates allows a listed template', true, $allowed($parentTemplate, $childTemplate));
+			$reset();
+
+			$childTemplate->parentTemplates = [ $other ];
+			$this->check('allowRelationship() parentTemplates disallows another template', false, $allowed($parentTemplate, $childTemplate));
+			$childTemplate->parentTemplates = [ $parentTemplate->id ];
+			$this->check('allowRelationship() parentTemplates allows a listed template', true, $allowed($parentTemplate, $childTemplate));
+			$reset();
+
+			$childTemplate->noParents = 1;
+			$this->check('allowRelationship() noParents=1 disallows a new page', false, $allowed($home, $childTemplate));
+			$this->check('allowRelationship() noParents=1 does not apply to an existing page', true, $allowed($home, $child, [ 'strict' => true ]));
+			$childTemplate->noParents = -1;
+			$this->check('allowRelationship() noParents=-1 disallows a second page', false, $allowed($home, $childTemplate));
+			$reset();
+
+			$grandchild = $child->child('include=all');
+			$childTemplate->noMove = 1;
+			$this->check('allowRelationship() noMove does not apply to a new page', true, $allowed($home, $childTemplate));
+			$this->check('allowRelationship() noMove does not apply where the page is', true, $allowed($home, $child, [ 'strict' => true ]));
+			if($grandchild->id && $grandchild->template->id === $childTemplate->id) {
+				$this->check('allowRelationship() noMove disallows a move', false, $allowed($home, $grandchild));
+			}
+			$reset();
+
+			$thrown = false;
+			try {
+				$templates->allowRelationship('home', $childTemplate);
+			} catch(WireException $e) {
+				$thrown = true;
+			}
+			$this->check('allowRelationship() throws for an invalid argument', true, $thrown);
+
+		} finally {
+			foreach([ $parentTemplate, $childTemplate ] as $template) {
+				foreach($settings as $name) $template->set($name, $saved[$template->id][$name]);
+				$template->resetTrackChanges();
+			}
+		}
 	}
 
 	public function finish() {

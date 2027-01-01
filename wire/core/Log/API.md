@@ -348,6 +348,33 @@ $deleted = $log->deleteAll();
 
 ---
 
+## CLI
+
+Run these read-only commands from the ProcessWire root. Run `php index.php logs`
+for help.
+
+```
+php index.php logs list
+php index.php logs get errors
+php index.php logs get errors --since=1h --find=Exception --limit=50 --json
+php index.php logs count errors
+```
+
+- `list` shows each log's name, last modified time and size, most recently
+  modified first.
+- `get <log>` shows entries newest first, 20 unless `--limit` says otherwise.
+  Each entry has `date`, `user`, `url` and `text`.
+  - `--since` and `--until` limit entries by time. Use an amount of time ago
+    (`30s`, `15m`, `1h`, `2d`, `1w`) or a date/time such as `'2027-01-01 14:30'`.
+  - `--find=<text>` matches text anywhere in an entry, case-insensitive.
+- `count <log>` returns the number of entries in a log.
+
+Append `--json` to any command for structured results and errors. An unknown log
+name or invalid argument returns exit status 1, with `status` set to `error` and
+an `error` message in JSON mode.
+
+---
+
 ## Built-in logs
 
 ProcessWire writes to several logs automatically. These are viewable in the admin at

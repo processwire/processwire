@@ -321,6 +321,44 @@ $count = $template->getNumPages();
 
 ---
 
+### $templates->allowRelationship($parent, $child, $options)
+
+Do family settings allow the given parent/child relationship? This applies the family
+settings of the two templates. It does not consider user access. Available in 3.0.280+.
+
+- **Arguments:** `allowRelationship(Template|Page $parent, Template|Page $child, array $options = [])`
+- **Returns:** `array` with `allowed` (bool) and `reasons` (array of strings), or `bool`
+  when the `verbose` option is false.
+- **Throws:** `WireException` for an argument that is not a Template or Page.
+
+Options:
+
+- `verbose` (bool): Return the array? Specify false to return a bool (default=true).
+- `strict` (bool): Apply the rules even when the child page already has that parent
+  (default=false).
+
+~~~~~php
+$result = $templates->allowRelationship($pages->get('/blog/'), $templates->get('blog-post'));
+if(!$result['allowed']) echo implode("\n", $result['reasons']);
+
+if($templates->allowRelationship($parent, $page, [ 'verbose' => false ])) {
+	$page->parent = $parent;
+}
+~~~~~
+
+What the child is decides which settings apply:
+
+- A child given as a Template, or as a Page that is not saved yet, is a new page. The
+  “no new pages” (`noParents=1`) and “only one page” (`noParents=-1`) settings of its
+  template apply.
+- A child given as an existing Page is a move to that parent. The “no move” (`noMove`)
+  setting of its template applies, other than to or from the trash. These are the same
+  rules that `$pages->save()` applies to a move.
+- In both cases the parent template's “no children” (`noChildren`) and allowed child
+  templates apply, as do the child template's allowed parent templates.
+
+---
+
 ## Import and export
 
 ### $templates->getExportData($template)

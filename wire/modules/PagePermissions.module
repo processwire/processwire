@@ -1349,11 +1349,9 @@ class PagePermissions extends WireData implements Module {
 		if(!$parentTemplate) return;
 
 		if($page->hasStatus(Page::statusSystem) || $page->hasStatus(Page::statusSystemID)) return;
-		if($parentTemplate->noChildren) return;
-		if($pageTemplate->noParents) return;
 
-		if(count($parentTemplate->childTemplates) && !in_array($pageTemplate->id, $parentTemplate->childTemplates)) return;
-		if(count($pageTemplate->parentTemplates) && !in_array($parentTemplate->id, $pageTemplate->parentTemplates)) return;
+		// family settings have to allow a new page like this one under the same parent
+		if(!$this->wire()->templates->allowRelationship($parentTemplate, $pageTemplate, [ 'verbose' => false ])) return;
 
 		if($user->isSuperuser()) {
 			$event->return = true;

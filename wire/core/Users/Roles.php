@@ -18,7 +18,7 @@
  *
  */ 
 
-class Roles extends PagesType implements CliModule {
+class Roles extends PagesType {
 
 	/**
 	 * @var Role|null 

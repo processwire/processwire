@@ -10,7 +10,7 @@ class WireTest_UsersCli extends WireTest {
 		$wire = $this->wire();
 		foreach([ 'users' => 'guest', 'roles' => 'guest', 'permissions' => 'page-view' ] as $name => $key) {
 			$manager = $wire->$name;
-			$this->check("$name implements CliModule", true, $manager instanceof CliModule);
+			$this->check("$name has a CliModule", true, $this->cli($name) instanceof CliModule);
 			$item = $manager->get($key);
 			$id = (string) $item->id;
 			$selector = "name=$key";
@@ -58,13 +58,45 @@ class WireTest_UsersCli extends WireTest {
 				$this->command($name, [ 'get', (string) $guest->id, "--fields=$field" ], 1);
 			}
 		}
+		
+		$tfa = $wire->fields->get(Tfa::userFieldName);
+		if($tfa) {
+			foreach([ 'users', 'pages' ] as $name) {
+				foreach([ [], [ '--formatted' ] ] as $options) {
+					$row = $this->command($name, array_merge([ 'get', (string) $guest->id ], $options));
+					$this->check("$name get omits two-factor field", false, array_key_exists($tfa->name, $row));
+					$this->check("$name get without two-factor field retains others", true, array_key_exists('roles', $row));
+				}
+				foreach([ $tfa->name, "$tfa->name.*", "$tfa->name.settings", "roles.$tfa->name", (string) $tfa->id ] as $field) {
+					$this->command($name, [ 'get', (string) $guest->id, "--fields=id,$field" ], 1);
+				}
+				$info = $this->command($name, [ 'info', (string) $guest->id ]);
+				$this->check("$name info omits two-factor field name", false, in_array($tfa->name, $info['fields'], true));
+			}
+			$raw = $wire->pages->findRaw("id=$guest->id, include=all", [], [ 'excludePasswordFields' => true ]);
+			$raw = reset($raw);
+			$this->check('findRaw excludePasswordFields omits two-factor field', false, array_key_exists($tfa->name, $raw));
+			$this->check('findRaw excludePasswordFields omits password field', false, array_key_exists('pass', $raw));
+		}
+	}
+
+	/**
+	 * Get the CLI handler for the pages, users, roles or permissions command
+	 *
+	 * @param string $name
+	 * @return PagesCli
+	 *
+	 */
+	protected function cli($name) {
+		$class = __NAMESPACE__ . '\\' . ucfirst($name) . 'Cli';
+		return $this->wire(new $class());
 	}
 
 	protected function command($name, array $args, $expected = 0) {
 		$args[] = '--json';
 		ob_start();
 		try {
-			$status = $this->wire()->$name->executeCli($args);
+			$status = $this->cli($name)->executeCli($args);
 		} finally {
 			$output = ob_get_clean();
 		}

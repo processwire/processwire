@@ -356,8 +356,9 @@ available on `$pages`, or if otherwise directed.
 
 ## CLI
 
-Run these read-only commands from the ProcessWire root. Run `php index.php pages`
-for help. Quote each selector as a single shell argument.
+Run these commands from the ProcessWire root. Run `php index.php pages` for help.
+Quote each selector as a single shell argument. All commands are read-only except
+`new`, `update` and `trash`, which are described under “Creating and updating pages” below.
 
 ```
 php index.php pages list
@@ -394,8 +395,9 @@ when needed. The last option also bypasses access checks.
 Both commands print JSON. Use `--fields=id,title,body,url` to request specific
 values. Even a single field keeps its name in the result. Omitting `--fields`
 returns native columns and assigned fields. The CLI excludes password fields
-(`FieldtypePassword` and subclasses) from raw and formatted values and from the
-field names in `info`. Explicit requests for password fields return an error.
+(`FieldtypePassword` and subclasses) and the two-factor authentication field
+(`tfa_type`) from raw and formatted values and from the field names in `info`.
+Explicit requests for those fields return an error.
 Other fields can contain sensitive data. Select fields explicitly when sharing output.
 
 By default values come from `$pages->findRaw()` without output formatting.
@@ -406,6 +408,184 @@ Add `--formatted` to read values with page output formatting enabled, including
 any configured text formatters. Use top-level field names, native columns or
 `url`, `path` and `template` in this mode. Stringable objects use their string
 representation. Output formatting is independent of `--json`.
+
+### Creating and updating pages
+
+`new` and `update` are the two commands that write. Both print JSON.
+
+```
+php index.php pages new 'template=blog-post, parent=/blog/, title=Hello'
+php index.php pages new /blog/hello-world
+php index.php pages update 1234 'title=New title, status=hidden'
+php index.php pages update /about/ --data='{"summary":"Text, with commas"}' --dry-run
+php index.php pages update 1234 --data=@values.json --user=ryan
+```
+
+- `new` takes the same string as `$pages->new()`: a `template` and `parent` (ID or
+  path), or a `path`, plus any values. Either can be left out when family settings
+  leave only one choice. Without a `name` the name comes from the title, and is
+  made unique under the parent.
+- `update <page>` takes a page ID, path or selector, then the values to change.
+  Only values that differ are saved. When nothing differs, nothing is saved.
+- Values are `name=value` pairs for fields of the page's template, plus `name`,
+  `parent`, `template`, `sort` and `status`.
+- `status` is `published`, or any of `hidden`, `unpublished` and `locked`
+  separated by `|`. It sets those three statuses to exactly what is named.
+- `--data` holds values that a selector string cannot, such as text with commas
+  or pipes, arrays and multi-language values. It is a JSON object, `@file` to
+  read a file, or `@-` for stdin. Its values replace those of the same name in
+  the string. For a multi-language field use an object of values by language
+  name: `{"title":{"default":"Hello","de":"Hallo"}}`.
+- `--data` may also be a list of objects, to create or update many pages in one
+  command. See “Many pages at once” below.
+- `--dry-run` reports what would be created or changed without saving.
+- `--user=<name>` saves as that user. Without it the page is saved as the guest
+  user, since the command line has no logged-in user.
+- `--force` skips the family setting checks.
+
+The result has `action`, `dryRun`, `changes` (the names set or changed), `values`
+and `page` (the same as `info` returns). `values` has the `old` and `new` value of
+each name in `changes`, so a dry run shows exactly what a value would become:
+
+```
+"values": {
+    "architects": { "old": ["/architects/philip-johnson/"], "new": ["/architects/john-burgee/"] },
+    "width": { "old": 110, "new": 41 }
+}
+```
+
+In `values` a page reference is shown by path, an option by title, a multi-language
+value by language name, and a value that is an object by its properties.
+
+A value given replaces the value the page has, which is not always what setting a
+value through the API does:
+
+- **Page reference fields** take a page ID, path, or a title or name the field can
+  find among its selectable pages, or a list of those. They replace the pages the
+  field has rather than adding to them. An empty value clears the field. A page
+  that is not found, or that the field's settings do not allow, is an error. A
+  page given more than once is used once.
+- **Options fields** take an option ID, value or title, or a list of those. A
+  name that is not one of the options is an error that lists the options.
+- **Fields whose value is an object**, such as a map marker, take an object of the
+  properties to change and keep the rest: `{"map":{"lat":33.7,"lng":-84.3}}`. A
+  property the value does not have is an error that lists those it has.
+- **Fields that hold one value**, such as text and number fields, do not take a
+  list. Only a multi-language field takes more than one value, as an object of
+  values by language name.
+- **Any other field that ends up empty** after being given a value is an error,
+  rather than a page saved with the value dropped.
+
+After saving, each value is read back from the saved page. Where it is not the
+value given, the result has a `warnings` list and that entry in `values` has a
+`saved` value next to `old` and `new`. This happens when a field or a hook changes
+or drops a value during the save.
+
+- **File and image fields** take the path of a local file, or a list of them.
+  Each file is copied to the page and the one given is left where it is. See
+  “Files and images” below.
+
+To add to a value and keep what it has, use `name+=value`. In `--data` the name
+ends with a plus: `{"architects+":["John Burgee"]}`.
+
+```
+php index.php pages update 1234 'architects+=John Burgee'
+php index.php pages update 1234 'status+=hidden'
+```
+
+- It is for page reference, options, file and image fields that hold more than
+  one value, and for `status`. On any other field or property it is an error.
+- Adding a page or option that the value already has changes nothing.
+- A name cannot have both `name=` and `name+=` in the same command.
+- There is no form that removes one value. Set the whole value with `name=`.
+
+#### Files and images
+
+```
+php index.php pages update 1234 'images+=/path/to/photo.jpg'
+php index.php pages update 1234 --data='{"images+":{"file":"/path/to/photo.jpg","description":"The lobby"}}'
+php index.php pages update 1234 --data='{"images":["lobby.jpg",{"file":"tower.jpg","description":"From the south"}]}'
+php index.php pages update 1234 'images='
+```
+
+- A file is the path of a local file, or an object with `file` plus a
+  `description`, and `tags` where the field uses them.
+- `file` may also be the name of a file the field already has. That keeps the file,
+  and is how to change its description.
+- `name=value` replaces the files the field has, so any file that is not named is
+  removed. `name+=value` keeps them all and adds. An empty value removes them all.
+- To remove one file, give the names of those to keep.
+- Files added go after those kept. A file is renamed when the page has one of the
+  same name (`photo-1.jpg`), and the result reports the name it was given.
+- A file with an extension the field does not allow, or more files than the field
+  holds, is an error. URLs are not accepted: download the file first.
+- A dry run checks all of this without copying or removing any file.
+- A description is set in the default language.
+
+In `values`, a file field is a list of `{"file":"photo.jpg","description":"…"}`.
+
+#### Many pages at once
+
+When `--data` is a list, each item is one page. For `update`, each item has an
+`id` or `path` to identify its page and there is no `<page>` argument. An item
+with both has to have them agree, which guards against IDs that differ between
+two copies of a site. Values in
+the string apply to every item, and an item's own values replace them.
+
+```
+php index.php pages update --data=@changes.json --dry-run
+php index.php pages update 'status=hidden' --data='[{"id":1234,"title":"A"},{"path":"/about/","title":"B"}]'
+php index.php pages new 'template=city, parent=/cities/' --data='[{"title":"Atlanta"},{"title":"Boston"}]'
+```
+
+All items are checked before any is saved, so an error in one item (named by its
+position) means that nothing is saved. The result has `action`, `dryRun`, `count`
+and `results`, with a result for each page as described above. A page that a later
+item depends on, such as a parent created by an earlier item, has to exist first.
+
+Limits and safeguards:
+
+- **Family settings apply to new pages.** Unlike `$pages->add()`, `new` refuses a
+  page that `$templates->allowRelationship()` does not allow: a parent template
+  with no children, allowed child and parent templates, and a template with no new
+  pages or one page only. The same applies to a page changing to another template,
+  as does a template that does not allow its pages to change template. `--force`
+  skips these checks.
+- **Moves follow the rules of `$pages->save()`.** A new `parent` has to pass
+  `$pages->editor()->isMoveable()`, which covers a template that does not allow
+  moves, the family settings of the new parent, and a page of the same name there.
+  A dry run reports it too. `--force` does not skip this.
+- **System templates are off limits.** Pages using a system template (user, role,
+  permission, admin, language) cannot be created or changed.
+- **Some fields cannot be set:** password and two-factor fields, and repeater
+  fields. Other values are set as `$page->set()` would, except as described above.
+- **A name that the template does not have is an error**, listing those it has.
+- **`new` does not duplicate a named page.** When a `name` (or path) is given and
+  the parent already has a page with that name, it is an error rather than a page
+  created as `name-1`, so a command or batch can be repeated safely. A dry run
+  reports it too. A name that comes from the title is still made unique.
+- **Changes are logged.** Each `new` and `update` that saves is recorded in the
+  `pages-cli` log with the user, page and names changed. Read it with
+  `php index.php logs get pages-cli`. Values are not logged.
+- There is no command that deletes pages permanently.
+
+#### Trashing a page
+
+```
+php index.php pages trash 1234 --dry-run
+php index.php pages trash /blog/old-post/
+php index.php pages trash /blog/2019/ --children --user=ryan
+```
+
+`trash <page>` moves one page to the trash, from where it can be restored in the
+admin or with `$pages->restore()`. It accepts `--dry-run` and `--user`, and it is
+recorded in the `pages-cli` log. The result has `action`, `dryRun`, `path` (the
+path the page had), `descendants` (the number of pages below it) and `page`.
+
+- A page with pages below it needs `--children`, as they go to the trash with it.
+- A locked page is refused until it is unlocked.
+- System pages (home, admin, trash, 404) and pages using a system template are
+  refused, as is a page with such pages below it.
 
 ### JSON output
 

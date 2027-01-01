@@ -1,19 +1,34 @@
 <?php namespace ProcessWire;
 
 /**
- * Read-only CLI commands for $fields
+ * ProcessWire Fields CLI
+ *
+ * #pw-summary Read-only command line commands for inspecting fields, their settings and template usage.
+ * #pw-body =
+ * ~~~~~
+ * php index.php fields list
+ * php index.php fields list --type=FieldtypeImage --json
+ * php index.php fields info title --template=home
+ * php index.php fields templates title
+ * ~~~~~
+ * #pw-body
+ *
+ * ProcessWire 3.x, Copyright 2027 by Ryan Cramer
+ * https://processwire.com
+ *
+ * @since 3.0.280
  *
  */
-class FieldsCli {
+class FieldsCli extends Wire implements CliModule {
 
-	/** @var Fields */
-	protected $fields;
-
-	public function __construct(Fields $fields) {
-		$this->fields = $fields;
-	}
-
-	/** @return array */
+	/**
+	 * Get array of allowed commands
+	 *
+	 * #pw-internal
+	 *
+	 * @return array
+	 *
+	 */
 	public function getCliCommands() {
 		return [
 			':description' => 'Inspect fields and template usage without changing settings.',
@@ -25,12 +40,17 @@ class FieldsCli {
 	}
 
 	/**
-	 * @param array $args
-	 * @return int
+	 * Execute given command
+	 *
+	 * #pw-internal
+	 *
+	 * @param array $args Command line arguments, excluding the `fields` command name
+	 * @return int Exit status, 0 for success or 1 for error
+	 *
 	 */
 	public function executeCli(array $args) {
 		$json = in_array('--json', $args, true);
-		$sanitizer = $this->fields->wire()->sanitizer;
+		$sanitizer = $this->wire()->sanitizer;
 		$command = strtolower(array_shift($args) ?? '');
 
 		try {
@@ -38,13 +58,13 @@ class FieldsCli {
 			if($command === 'list') {
 				$data = $this->listFields($value);
 			} else {
-				$field = $sanitizer->fieldName($name) === $name ? $this->fields->get($name) : null;
+				$field = $sanitizer->fieldName($name) === $name ? $this->wire()->fields->get($name) : null;
 				if(!$field instanceof Field) throw new WireException("Field not found: $name");
 				if($command === 'info') {
 					$data = $this->info($field, $value);
 				} else {
 					$data = [];
-					foreach($this->fields->getTemplates($field) as $template) {
+					foreach($this->wire()->fields->getTemplates($field) as $template) {
 						$data[] = [ 'id' => $template->id, 'name' => $template->name ];
 					}
 				}
@@ -80,12 +100,13 @@ class FieldsCli {
 	}
 
 	/**
-	 * Get the field argument and optional filter or template value.
+	 * Parse and validate the arguments for a command
 	 *
 	 * @param string $command
-	 * @param array $args
-	 * @return array
+	 * @param array $args Arguments following the command
+	 * @return array Array of `[ $name, $value ]` with the field name or ID, and the `--type` or `--template` value
 	 * @throws WireException
+	 *
 	 */
 	protected function parseArgs($command, array $args) {
 		$options = [ 'list' => '--type=', 'info' => '--template=', 'templates' => '' ];
@@ -111,16 +132,20 @@ class FieldsCli {
 	}
 
 	/**
-	 * @param string $type
+	 * Get the data for the list command
+	 *
+	 * @param string $type Fieldtype class name to limit the list to, or blank for all
 	 * @return array
+	 * @throws WireException
+	 *
 	 */
 	protected function listFields($type) {
-		// Fieldtypes::get() could install a module, so only check installed classes.
-		if($type !== '' && (!preg_match('/^Fieldtype\w+$/D', $type) || !$this->fields->wire()->modules->isInstalled($type))) {
+		// Fieldtypes::get() could install a module, so only check installed classes
+		if($type !== '' && (!preg_match('/^Fieldtype\w+$/D', $type) || !$this->wire()->modules->isInstalled($type))) {
 			throw new WireException("Unknown Fieldtype class: $type");
 		}
 		$list = [];
-		foreach($this->fields as $field) {
+		foreach($this->wire()->fields as $field) {
 			$class = (string) $field->type;
 			if($type !== '' && $class !== $type) continue;
 			$list[$field->name] = [
@@ -135,15 +160,19 @@ class FieldsCli {
 	}
 
 	/**
+	 * Get the data for the info command
+	 *
 	 * @param Field $field
-	 * @param string $name Template name or ID
+	 * @param string $name Template name or ID to include overrides and effective settings for, or blank
 	 * @return array
+	 * @throws WireException
+	 *
 	 */
 	protected function info(Field $field, $name) {
 		$data = [ 'settings' => $this->settings($field) ];
 		if($name === '') return $data;
 
-		$wire = $this->fields->wire();
+		$wire = $this->wire();
 		$template = $wire->sanitizer->templateName($name) === $name ? $wire->templates->get($name) : null;
 		if(!$template instanceof Template) throw new WireException("Template not found: $name");
 		$group = $template->fieldgroup;
@@ -156,10 +185,11 @@ class FieldsCli {
 	}
 
 	/**
-	 * Flatten stored settings, omitting the runtime context flag.
+	 * Get the stored settings of a field as one flat array, without the runtime context flag
 	 *
 	 * @param Field $field
 	 * @return array
+	 *
 	 */
 	protected function settings(Field $field) {
 		$settings = $field->getTableData();
